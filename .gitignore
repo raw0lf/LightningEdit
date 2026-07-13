@@ -1,0 +1,7 @@
+# Bundled binaries/models ship with the folder but stay out of git history
+assets/bin/
+
+# Built installer output (uploaded as a GitHub Release asset, not committed)
+dist/
+installer/*.log
+img/logo.ico

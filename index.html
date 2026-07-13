@@ -5,24 +5,38 @@
     <meta charset="utf-8">
     <title>Lightning Edit</title>
     <style>
+        html,
         body {
             background-color: #232323;
             color: #ffffff;
             font-family: sans-serif;
+            font-size: 12px;
             margin: 0;
-            padding: 8px;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        /* ---------- main view ---------- */
+        #view-main {
             display: flex;
             flex-direction: row;
             align-items: center;
-            box-sizing: border-box;
+            padding: 8px;
+            gap: 6px;
         }
 
         .logo {
             width: 20px;
             height: auto;
-            margin-right: 8px;
-            margin-bottom: 0;
             flex-shrink: 0;
+        }
+
+        #buttonRow {
+            display: flex;
+            flex-direction: row;
+            flex-wrap: wrap;
+            gap: 6px;
+            flex: 1;
         }
 
         button {
@@ -34,54 +48,279 @@
             cursor: pointer;
             border-radius: 4px;
             transition: background-color 0.2s;
-            flex: 1;
             white-space: nowrap;
         }
 
-        button:hover {
-            background-color: #005a9e;
+        #buttonRow button {
+            flex: 1;
         }
 
-        button:active {
-            background-color: #004578;
-        }
+        button:hover { background-color: #005a9e; }
+        button:active { background-color: #004578; }
 
-        #undoButton {
+        button.macro { background-color: #7b2ff2; }
+        button.macro:hover { background-color: #611fd0; }
+        button.macro:active { background-color: #4c17a6; }
+
+        button.undo,
+        #gearButton {
             background-color: #333333;
             border: 1px solid #555555;
-            max-width: 60px;
         }
 
-        #undoButton:hover {
-            background-color: #444444;
+        button.undo:hover,
+        #gearButton:hover { background-color: #444444; }
+
+        button.undo { max-width: 70px; }
+
+        #gearButton {
+            flex-shrink: 0;
+            padding: 6px 8px;
         }
 
-        #undoButton:active {
-            background-color: #222222;
+        /* ---------- settings view ---------- */
+        #view-settings {
+            display: none;
+            padding: 8px;
+            max-height: 100vh;
+            overflow-y: auto;
         }
 
-        .button-container {
+        #view-settings header {
             display: flex;
-            flex-direction: row;
-            justify-content: space-between;
-            gap: 6px;
-            flex: 1;
-            width: auto;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 8px;
         }
+
+        #view-settings h1 {
+            font-size: 13px;
+            margin: 0;
+            flex: 1;
+        }
+
+        details {
+            border: 1px solid #3a3a3a;
+            border-radius: 4px;
+            padding: 6px 8px;
+            margin-bottom: 6px;
+        }
+
+        summary {
+            cursor: pointer;
+            font-weight: bold;
+            outline: none;
+        }
+
+        .setting-row {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 0;
+            cursor: pointer;
+        }
+
+        input.transition-duration {
+            width: 42px;
+            background: #1a1a1a;
+            color: #fff;
+            border: 1px solid #555;
+            border-radius: 3px;
+            padding: 2px 4px;
+            font-size: 11px;
+        }
+
+        input.transition-name {
+            width: 90px;
+            background: #1a1a1a;
+            color: #fff;
+            border: 1px solid #555;
+            border-radius: 3px;
+            padding: 2px 4px;
+            font-size: 11px;
+        }
+
+        .setting-row input[type="number"] {
+            width: 60px;
+            background: #1a1a1a;
+            color: #fff;
+            border: 1px solid #555;
+            border-radius: 3px;
+            padding: 2px 4px;
+        }
+
+        .slot-row {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 0;
+        }
+
+        .slot-row .setting-row { flex: 1; }
+
+        .slot-file {
+            color: #999;
+            font-size: 10px;
+            max-width: 140px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        select.le-select {
+            background: #1a1a1a;
+            color: #fff;
+            border: 1px solid #555;
+            border-radius: 3px;
+            padding: 2px 4px;
+            font-size: 11px;
+            margin-left: auto;
+        }
+
+        /* ---------- curve editor ---------- */
+        .curve-editor {
+            display: block;
+            margin: 6px 0;
+            background: #1a1a1a;
+            border: 1px solid #3a3a3a;
+            border-radius: 4px;
+            touch-action: none;
+        }
+
+        .curve-path {
+            fill: none;
+            stroke: #7b2ff2;
+            stroke-width: 2;
+        }
+
+        .curve-guide {
+            stroke: #3a3a3a;
+            stroke-width: 1;
+            stroke-dasharray: 3 3;
+        }
+
+        .curve-handle-line {
+            stroke: #555;
+            stroke-width: 1;
+        }
+
+        .curve-endpoint {
+            fill: #888;
+        }
+
+        .curve-handle {
+            fill: #0078d4;
+            stroke: #fff;
+            stroke-width: 1.5;
+            cursor: grab;
+        }
+
+        .curve-handle:active { cursor: grabbing; }
+
+        button.mini {
+            padding: 2px 8px;
+            font-size: 11px;
+            background-color: #333;
+            border: 1px solid #555;
+        }
+
+        button.mini:hover { background-color: #444; }
+
+        /* ---------- silence proposal bar ---------- */
+        #silenceBar {
+            display: none;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            padding: 4px 8px;
+            font-size: 11px;
+            border-top: 1px solid #3a3a3a;
+            color: #ddd;
+        }
+
+        /* ---------- QC report ---------- */
+        #qcReport {
+            display: none;
+            max-height: 180px;
+            overflow-y: auto;
+            border-top: 1px solid #3a3a3a;
+            padding: 4px 8px;
+            font-size: 11px;
+        }
+
+        .qc-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-weight: bold;
+            padding-bottom: 3px;
+        }
+
+        .qc-row {
+            padding: 2px 0;
+            color: #ddd;
+            white-space: pre;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .qc-row.qc-bad { color: #ff7b7b; }
+
+        textarea.kit-text {
+            width: 100%;
+            height: 140px;
+            background: #1a1a1a;
+            color: #ddd;
+            border: 1px solid #3a3a3a;
+            border-radius: 3px;
+            font-size: 11px;
+            font-family: monospace;
+            box-sizing: border-box;
+            resize: vertical;
+        }
+
+        /* ---------- status bar ---------- */
+        #status {
+            display: none;
+            padding: 4px 8px;
+            font-size: 11px;
+            border-top: 1px solid #3a3a3a;
+            word-break: break-word;
+        }
+
+        #status.ok { color: #7fd47f; }
+        #status.err { color: #ff7b7b; }
+        #status.info { color: #bbbbbb; }
     </style>
 </head>
 
 <body>
-    <img src="img/logo.png" alt="Lightning Edit Logo" class="logo">
-    <div class="button-container">
-        <button id="syncButton">⚡ Sync</button>
-        <button id="blurifyButton">💧 Blurify</button>
-        <button id="loopifyButton">🔁 Loopify</button>
-        <button id="lilShakeButton">🫨 Lil Shake</button>
-        <button id="undoButton">↩ Undo</button>
+    <div id="view-main">
+        <img src="img/logo.png" alt="Lightning Edit" class="logo">
+        <div id="buttonRow"></div>
+        <button id="gearButton" title="Settings">⚙</button>
     </div>
 
+    <div id="view-settings">
+        <header>
+            <h1>⚡ Lightning Edit — Settings</h1>
+            <button id="backButton" class="mini">← Back</button>
+        </header>
+        <div id="settingsBody"></div>
+    </div>
+
+    <div id="silenceBar"></div>
+
+    <div id="qcReport"></div>
+
+    <div id="status"></div>
+
     <script src="js/CSInterface.js"></script>
+    <script src="js/settings.js"></script>
+    <script src="js/presets.js"></script>
+    <script src="js/bridge.js"></script>
+    <script src="js/tier2.js"></script>
+    <script src="js/llm.js"></script>
     <script src="js/main.js"></script>
 </body>
 
