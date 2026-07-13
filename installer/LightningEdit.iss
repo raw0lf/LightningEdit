@@ -1,4 +1,4 @@
-; Lightning Edit v3.0.0 — Windows installer
+; Lightning Edit v3.1.0 — Windows installer
 ; Builds with Inno Setup 6 (ISCC.exe). Installs into the per-user CEP
 ; extensions folder (no admin required) and unlocks PlayerDebugMode so
 ; Premiere loads an unsigned panel.
@@ -6,7 +6,7 @@
 ; Build: "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\LightningEdit.iss
 
 #define MyAppName "Lightning Edit"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "3.1.0"
 #define MyAppPublisher "Amin Media"
 #define MyExtensionId "com.amin.lightningedit"
 
@@ -21,7 +21,7 @@ DisableDirPage=yes
 DisableWelcomePage=no
 PrivilegesRequired=lowest
 OutputDir=..\dist
-OutputBaseFilename=Install_Lightning_Edit_v3
+OutputBaseFilename=Install_Lightning_Edit_v3.1
 Compression=lzma2/normal
 SolidCompression=yes
 SetupIconFile=..\img\logo.ico

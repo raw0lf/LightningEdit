@@ -71,16 +71,42 @@ var LELlm = (function () {
         });
     }
 
+    // Best-effort repair of the JSON quirks LLMs commonly emit. Only touches
+    // things that are unambiguously wrong in strict JSON, so a valid document
+    // is left untouched.
+    function repairJson(s) {
+        return s
+            // Smart quotes → straight quotes.
+            .replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+            // Trailing commas before a closing } or ].
+            .replace(/,(\s*[}\]])/g, "$1")
+            // Bare C0 control characters (unescaped newlines/tabs inside string
+            // values are the usual "Unexpected token" culprit). Salvage-only,
+            // runs after a strict parse already failed.
+            .replace(/[\u0000-\u001F]/g, " ");
+    }
+
     // Extract the first JSON object from an LLM reply that may wrap it in
-    // ```json fences or prose.
+    // ```json fences or prose. Tries a strict parse first, then a repaired
+    // parse, so a single stray comma or smart quote doesn't sink a whole
+    // Publish run.
     function extractJson(text) {
         var fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
         var candidate = fenced ? fenced[1] : text;
         var start = candidate.indexOf("{");
         var end = candidate.lastIndexOf("}");
         if (start === -1 || end <= start) throw new Error("No JSON object in the LLM reply.");
-        return JSON.parse(candidate.slice(start, end + 1));
+        var slice = candidate.slice(start, end + 1);
+        try {
+            return JSON.parse(slice);
+        } catch (e1) {
+            try {
+                return JSON.parse(repairJson(slice));
+            } catch (e2) {
+                throw new Error(e1.message); // report the ORIGINAL parse error
+            }
+        }
     }
 
-    return { chat: chat, configured: configured, extractJson: extractJson };
+    return { chat: chat, configured: configured, extractJson: extractJson, repairJson: repairJson };
 }());

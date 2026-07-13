@@ -1,5 +1,14 @@
-# ⚡ Lightning Edit 3.0
-Premiere Pro automatic editing tool for Amin Media. 
+# ⚡ Lightning Edit 3.1
+Premiere Pro automatic editing tool for Amin Media.
+
+## What's new in 3.1
+
+- **🎙 Enhance Vox — one-click narration audio cleanup.** Select your narration audio and hit it: it stacks native Premiere audio effects on the selected clips — **De-esser**, a **Parametric EQ** tuned to the Vocal Enhancer curve, and the **Vocal Enhancer** effect on **Low Tone** — all with dialed-in settings baked in (no fiddling with effect dropdowns). Reorder the chain, toggle effects, add a gate, or attach your own saved `.prfpset` presets to override the defaults. Fully undoable.
+- **Custom Buttons — build your own one-click buttons.** The Lil Shake idea, generalized: make as many buttons as you want, each applying a stack of **presets**, **named effects**, and/or **transitions** (auto-added at clip start and/or end, like RIZZ's Fold) to your selection. Configurable name + emoji, video or audio target. Buttons are colour-coded by what they do (effect / transition / audio) so the bar reads at a glance. Lil Shake ships as the first one.
+- **🔪 Splitter** — recut selected clips at real shot boundaries with no other changes (Scene Scatter's plain-cut sibling).
+- **Scene Scatter shuffle** — Scatter can now randomise the shot ORDER, not just add scale/flip variance, for a genuinely different recut.
+- **Fixes** — RIZZ no longer doubles audio/transitions on contiguous clips; Publish is more robust (bounded transcription, JSON-repair + retry on the LLM reply); undo can no longer strand a clip past the sequence end.
+- Some buttons were renamed: Silence → **Silencer**, Publish → **Publisher**, Split → **Splitter**.
 
 ## What's new in 3.0 (The AI UPDATE + More)
 
@@ -37,7 +46,7 @@ The live copy is `%APPDATA%\Adobe\CEP\extensions\com.amin.lightningedit` (per-us
 
 ## 📥 How to Install for WINDOWS
 
-1. **[Click here to Download Windows Installer](https://github.com/raw0lf/LightningEdit/releases/download/v3.0.0/Install_Lightning_Edit_v3.exe)**
+1. **[Click here to Download Windows Installer](https://github.com/raw0lf/LightningEdit/releases/download/v3.1.0/Install_Lightning_Edit_v3.1.exe)**
 2. Open the file. It's a large download (~900 MB) — the installer bundles ffmpeg and the offline transcription model so nothing else needs to be downloaded separately.
 3. If Windows warns you, click **More Info** > **Run Anyway**.
 4. Close Premiere Pro first if it's open, then run the installer. It installs to your per-user CEP extensions folder (no admin needed) and enables PlayerDebugMode automatically.

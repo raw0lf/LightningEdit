@@ -35,6 +35,7 @@ var LESettings = (function () {
             repetition: false,
             scatter: true,
             split: true,
+            vocal: false,   // narration audio cleanup — off until Premiere-tested
             undo: true
         },
         blurify: {
@@ -157,6 +158,21 @@ var LESettings = (function () {
             threshold: 0.3,
             minShotFrames: 12
         },
+        // Vocal cleanup: one click stacks native Premiere audio effects onto
+        // the SELECTED audio clips, IN THIS ORDER (top = added first = earliest
+        // in the chain). `name` must match Premiere's registered audio-effect
+        // name exactly (see "List audio FX" debug dump); `label` is just the
+        // friendly name shown in settings; optional `preset` is a saved
+        // .prfpset whose settings get applied (how we bake in Vocal Enhancer
+        // "Low Tone", the EQ's tamed highs, gate thresholds, etc.).
+        vocal: {
+            effects: [
+                { name: "DeEsser", label: "De-esser", enabled: true },
+                { name: "Parametric Equalizer", label: "Vocal Enhancer (EQ)", enabled: true },
+                { name: "Vocal Enhancer", label: "Vocal Enhancer (effect)", enabled: true },
+                { name: "Dynamics", label: "Noise Gate", enabled: false }
+            ]
+        },
         // Curve presets (cubic bezier control points, both axes in 0..1-ish space).
         // Seeded from CurvePilot's built-ins; editable/duplicable in settings,
         // stored here so they export/import with the rest of the settings.
@@ -186,6 +202,18 @@ var LESettings = (function () {
                     { enabled: true, label: "Fold SFX at clip start", file: "sfx/fold-in.wav", align: "start", offset: 0 },
                     { enabled: true, label: "Fold SFX at clip end", file: "sfx/fold-in.wav", align: "end", offset: 0 }
                 ]
+            }
+        ],
+        // Custom one-click buttons — the generalized Lil Shake. Each button
+        // applies its items to the SELECTED clips. Item kinds: "preset"
+        // (a .prfpset), "effect" (installed effect by exact name, default
+        // settings), "transition" (video only: name + durationSec + atStart/
+        // atEnd). target "video" routes through the macro engine (effects +
+        // transitions); "audio" routes through the audio-effect engine.
+        customButtons: [
+            {
+                id: "lilshake", emoji: "🫨", name: "Lil Shake", target: "video",
+                items: [{ kind: "preset", preset: "presets/lil-shake.prfpset" }]
             }
         ]
     };

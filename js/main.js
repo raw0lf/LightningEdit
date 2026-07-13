@@ -130,21 +130,66 @@
         });
     }
 
-    function opLilShake() {
-        var payload;
-        try {
-            payload = {
-                name: "Lil Shake",
-                effects: LEPresets.parseFile(resolveAsset("presets/lil-shake.prfpset")),
-                sfx: []
-            };
-        } catch (e) {
-            status("Lil Shake: " + e.message, "err");
+    // Custom one-click buttons (generalized Lil Shake). Each button applies a
+    // list of items — .prfpset presets, named effects, and/or transitions — to
+    // the SELECTED clips. target "video" routes through the macro engine
+    // (effects + transitions); "audio" routes through the audio-effect engine.
+    function opCustomButton(btn) {
+        var items = btn.items || [];
+        if (items.length === 0) {
+            status(btn.name + ": nothing configured — add a preset/effect/transition in settings.", "err");
             return;
         }
-        runOp("LE_applyMacro", payload, function (d) {
-            return "Lil Shake applied to " + d.clips + " clip" + (d.clips === 1 ? "" : "s") + ".";
-        });
+        try {
+            if (btn.target === "audio") {
+                var aeffects = [];
+                for (var i = 0; i < items.length; i++) {
+                    var it = items[i];
+                    if (it.kind === "preset" && it.preset) {
+                        var parsedA = LEPresets.parseFile(resolveAsset(it.preset));
+                        for (var pa = 0; pa < parsedA.length; pa++) {
+                            aeffects.push({ name: parsedA[pa].displayName, candidates: parsedA[pa].candidates, params: parsedA[pa].params });
+                        }
+                    } else if (it.kind === "effect" && it.name) {
+                        aeffects.push({ name: it.name });
+                    }
+                    // transitions are video-only — skipped for audio buttons
+                }
+                if (aeffects.length === 0) { status(btn.name + ": no audio-applicable items.", "err"); return; }
+                runOp("LE_applyAudioEffects", { effects: aeffects }, function (d) {
+                    var msg = btn.name + ": " + d.effectsApplied + " effect" + (d.effectsApplied === 1 ? "" : "s") +
+                        " on " + d.clips + " audio clip" + (d.clips === 1 ? "" : "s") + ". Undoable.";
+                    if (d.warnings && d.warnings.length) msg += " WARNINGS: " + d.warnings.join(" | ");
+                    return msg;
+                });
+            } else {
+                var effects = [], transitions = [];
+                for (var j = 0; j < items.length; j++) {
+                    var iv = items[j];
+                    if (iv.kind === "preset" && iv.preset) {
+                        var parsedV = LEPresets.parseFile(resolveAsset(iv.preset));
+                        for (var pv = 0; pv < parsedV.length; pv++) effects.push(parsedV[pv]);
+                    } else if (iv.kind === "effect" && iv.name) {
+                        effects.push({ displayName: iv.name, candidates: [iv.name], params: [] });
+                    } else if (iv.kind === "transition" && iv.name) {
+                        var dur = iv.durationSec || 0.7;
+                        var atStart = iv.atStart, atEnd = iv.atEnd;
+                        if (!atStart && !atEnd) atStart = true;
+                        if (atStart) transitions.push({ name: iv.name, position: "start", durationSec: dur });
+                        if (atEnd) transitions.push({ name: iv.name, position: "end", durationSec: dur });
+                    }
+                }
+                if (effects.length === 0 && transitions.length === 0) { status(btn.name + ": nothing to apply.", "err"); return; }
+                runOp("LE_applyMacro", { name: btn.name, effects: effects, transitions: transitions, sfx: [] }, function (d) {
+                    var msg = btn.name + " applied to " + d.clips + " clip" + (d.clips === 1 ? "" : "s") +
+                        " (" + d.effectsApplied + " fx, " + (d.transitionsApplied || 0) + " transitions)";
+                    if (d.durationWarnings > 0) msg += " — " + d.durationWarnings + " transition(s) kept default duration";
+                    return msg + ".";
+                });
+            }
+        } catch (e) {
+            status(btn.name + ": " + e.message, "err");
+        }
     }
 
     function curveById(id) {
@@ -714,21 +759,33 @@
         LEBridge.call("LE_getPublishInfo").then(function (res) {
             if (!res.ok) throw new Error(res.error);
             pub = res.data;
-            // A FULL-timeline transcript from this session (e.g. a Smart Zoom
-            // run) can be reused if the sequence length is unchanged — but ask
-            // first (owner request): edits that don't change duration exist.
+            // Chapters only need audio up to the LAST narration segment — never
+            // the raw sequence end. Capping here means a clip accidentally
+            // stranded far past the real end (which inflates seqEnd) can't blow
+            // the transcription up into dozens of empty chunks. +5s of headroom
+            // so the final words aren't clipped.
+            var narrEnd = 0;
+            for (var ne = 0; ne < pub.segments.length; ne++) {
+                if (pub.segments[ne].end > narrEnd) narrEnd = pub.segments[ne].end;
+            }
+            var exportEnd = Math.min(pub.seqEnd, narrEnd + 5);
+            if (!(exportEnd > 0)) exportEnd = pub.seqEnd; // safety: never 0-length
+            var capped = exportEnd < pub.seqEnd - 0.01;
+            // A transcript from earlier this session can be reused if it covers
+            // at least what we need here — but ask first (owner request): edits
+            // that don't change duration exist.
             if (transcriptCache && transcriptCache.full &&
-                Math.abs(transcriptCache.seqEnd - pub.seqEnd) < 0.01) {
+                transcriptCache.seqEnd >= exportEnd - 0.01) {
                 if (window.confirm("Reuse the transcript from earlier this session?\n\nOK = reuse (fast). Cancel = re-transcribe fresh (do this if you've edited since).")) {
                     status("Reusing this session's transcript…", "info");
                     return transcriptCache;
                 }
             }
-            status("Exporting narration audio (full timeline)…", "info");
-            // Full-length export (chapters need absolute timestamps), narration
-            // tracks soloed so the transcript is clean.
+            status("Exporting narration audio…", "info");
+            // Narration tracks soloed so the transcript is clean; length capped
+            // to the narration content (see above).
             return LETier2.exportSequenceAudio(settings.tier2, {
-                inSec: 0, outSec: pub.seqEnd, soloAudioTracks: pub.audioTracks
+                inSec: 0, outSec: exportEnd, soloAudioTracks: pub.audioTracks
             }).then(function (exp) {
                 status("Transcribing (Parakeet)…", "info");
                 var deps = LETier2.detect(settings.tier2);
@@ -737,9 +794,12 @@
                 }).then(function (tr) {
                     LETier2.cleanupWav(exp.wavPath);
                     // Cache for the rest of the session (Find/captions/zooms).
+                    // full=false when capped, so a later Find/captions run that
+                    // wants the WHOLE timeline re-transcribes instead of reusing
+                    // a narration-only transcript.
                     transcriptCache = {
                         fingerprint: exp.fingerprint, text: tr.text, words: tr.words,
-                        scope: null, full: true, seqEnd: pub.seqEnd
+                        scope: null, full: !capped, seqEnd: exportEnd
                     };
                     return tr;
                 });
@@ -772,11 +832,30 @@
                 "\"description\":\"full YouTube description (chapters NOT included; I append them)\", " +
                 "\"tags\":[...] (YouTube allows 500 characters TOTAL across all tags — use nearly all of it: broad discovery tags, specific topic tags, name/term variants and common misspellings), " +
                 "\"titles\":[\"5-10 title options\"]}";
-            return LELlm.chat(settings.ai, [
-                { role: "system", content: settings.ai.publishPrompt },
-                { role: "user", content: userMsg }
-            ], { temperature: 0.8 }).then(function (reply) {
-                var kit = LELlm.extractJson(reply);
+            // Ask the LLM, parse its JSON, and retry a couple of times if the
+            // reply won't parse (LLMs occasionally emit a stray comma / bad
+            // quote / truncated object — "Unexpected token in JSON"). Each
+            // retry restates the format demand and nudges temperature down so
+            // the model is less likely to wander off-format again.
+            function askKit(attempt) {
+                var extraNudge = attempt === 0 ? "" :
+                    "\n\nIMPORTANT: your previous reply was not valid JSON. Reply with ONE valid, complete JSON object and NOTHING else — no prose, no markdown fences, no trailing commas, straight quotes only.";
+                return LELlm.chat(settings.ai, [
+                    { role: "system", content: settings.ai.publishPrompt },
+                    { role: "user", content: userMsg + extraNudge }
+                ], { temperature: Math.max(0.2, 0.8 - attempt * 0.3) }).then(function (reply) {
+                    try {
+                        return LELlm.extractJson(reply);
+                    } catch (parseErr) {
+                        if (attempt < 2) {
+                            status("LLM reply wasn't valid JSON — retrying (" + (attempt + 2) + "/3)…", "info");
+                            return askKit(attempt + 1);
+                        }
+                        throw new Error("the LLM kept returning invalid JSON (" + parseErr.message + "). Try again, or switch models in Settings > AI.");
+                    }
+                });
+            }
+            return askKit(0).then(function (kit) {
                 // Assemble the output file.
                 var out = [];
                 out.push("=== TITLE OPTIONS ===");
@@ -1608,6 +1687,98 @@
         });
     }
 
+    // Baked-in "good settings" for the vocal effects, captured from the owner's
+    // configured clip (Debug > Inspect audio clip). Values are Premiere's
+    // normalized 0..1 params (sample-rate independent, so they reproduce the
+    // same curve on any project). Applied automatically unless the settings
+    // entry has its own .prfpset attached (which overrides). Param shape matches
+    // LE__setParams: {index, name, set, value}.
+    //   Vocal Enhancer Mode: 0 = Low Tone, 0.5 = High Tone, 1 = Music.
+    //   Parametric EQ: the built-in "Vocal Enhancer" preset (high-pass on,
+    //   bands 1-2 off, high-shelf lift, Ultra-Quiet on).
+    var VOCAL_PRESET_PARAMS = {
+        "Vocal Enhancer": [
+            { index: 1, name: "Mode", set: true, value: 0 }
+        ],
+        "Parametric Equalizer": [
+            { index: 1, name: "Low Shelf Frequency", set: true, value: 0.00376953580417 },
+            { index: 2, name: "Low Shelf Gain", set: true, value: 0.5625 },
+            { index: 3, name: "High Shelf Frequency", set: true, value: 0.72719186544418 },
+            { index: 4, name: "High Shelf Gain", set: true, value: 0.64473682641983 },
+            { index: 5, name: "EQ Band 1 Center Frequency", set: true, value: 0.00125104002655 },
+            { index: 6, name: "EQ Band 1 Q", set: true, value: 0.00019998999778 },
+            { index: 7, name: "EQ Band 1 Gain", set: true, value: 0.5 },
+            { index: 8, name: "EQ Band 1 Enable", set: true, value: 0 },
+            { index: 9, name: "EQ Band 2 Center Frequency", set: true, value: 0.00750626018271 },
+            { index: 10, name: "EQ Band 2 Q", set: true, value: 0.00019998999778 },
+            { index: 11, name: "EQ Band 2 Gain", set: true, value: 0.5 },
+            { index: 12, name: "EQ Band 2 Enable", set: true, value: 0 },
+            { index: 13, name: "EQ Band 3 Center Frequency", set: true, value: 0.0113210324198 },
+            { index: 14, name: "EQ Band 3 Q", set: true, value: 0.00014998999541 },
+            { index: 15, name: "EQ Band 3 Gain", set: true, value: 0.46842107176781 },
+            { index: 16, name: "EQ Band 3 Enable", set: true, value: 1 },
+            { index: 17, name: "EQ Band 4 Center Frequency", set: true, value: 0.13261100649834 },
+            { index: 18, name: "EQ Band 4 Q", set: true, value: 0.00019998999778 },
+            { index: 19, name: "EQ Band 4 Gain", set: true, value: 0.5 },
+            { index: 20, name: "EQ Band 4 Enable", set: true, value: 1 },
+            { index: 21, name: "EQ Band 5 Center Frequency", set: true, value: 0.53294402360916 },
+            { index: 22, name: "EQ Band 5 Q", set: true, value: 0.00019998999778 },
+            { index: 23, name: "EQ Band 5 Gain", set: true, value: 0.5 },
+            { index: 24, name: "EQ Band 5 Enable", set: true, value: 1 },
+            { index: 25, name: "Gain", set: true, value: 0.66666698455811 },
+            { index: 26, name: "ConstantQ", set: true, value: 1 },
+            { index: 27, name: "Low Shelf Filter Order", set: true, value: 0 },
+            { index: 28, name: "High Shelf Filter Order", set: true, value: 0 },
+            { index: 29, name: "Ultra-Quiet Mode", set: true, value: 1 },
+            { index: 30, name: "Low Shelf Enable", set: true, value: 1 },
+            { index: 31, name: "High Shelf Enable", set: true, value: 1 },
+            { index: 33, name: "EQ Band 1 Bandwidth", set: true, value: 0.00263276020996 },
+            { index: 34, name: "EQ Band 2 Bandwidth", set: true, value: 0.01079663727432 },
+            { index: 35, name: "EQ Band 3 Bandwidth", set: true, value: 0.02103388682008 },
+            { index: 36, name: "EQ Band 4 Bandwidth", set: true, value: 0.17407463490963 },
+            { index: 37, name: "EQ Band 5 Bandwidth", set: true, value: 0.69656139612198 },
+            { index: 38, name: "High-Pass Filter Enable", set: true, value: 1 },
+            { index: 39, name: "High-Pass Cutoff Frequency", set: true, value: 0.00250208517537 },
+            { index: 40, name: "High-Pass Slope", set: true, value: 0.40000000596046 },
+            { index: 41, name: "Low-Pass Filter Enable", set: true, value: 0 },
+            { index: 42, name: "Low-Pass Cutoff Frequency", set: true, value: 0.74979197978973 },
+            { index: 43, name: "Low-Pass Slope", set: true, value: 0.40000000596046 }
+        ]
+    };
+
+    // Vocal cleanup — add native Premiere audio effects (De-esser, Vocal
+    // Enhancer, …) to the SELECTED audio clips in one click. Undoable.
+    // ------------------------------------------------------------------
+    function opVocal() {
+        var chosen = [];
+        var list = (settings.vocal && settings.vocal.effects) || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].enabled && list[i].name) {
+                var item = { name: list[i].name, label: list[i].label || list[i].name };
+                if (list[i].preset) {
+                    // A user-attached .prfpset overrides the baked-in defaults.
+                    try {
+                        var parsed = LEPresets.parseFile(resolveAsset(list[i].preset));
+                        if (parsed && parsed[0]) item.params = parsed[0].params;
+                    } catch (eP) { }
+                } else if (VOCAL_PRESET_PARAMS[list[i].name]) {
+                    item.params = VOCAL_PRESET_PARAMS[list[i].name];
+                }
+                chosen.push(item);
+            }
+        }
+        if (chosen.length === 0) {
+            status("Vocal cleanup: every effect is toggled off in settings.", "err");
+            return;
+        }
+        runOp("LE_applyAudioEffects", { effects: chosen }, function (d) {
+            var msg = "Vocal cleanup: " + d.effectsApplied + " effect" + (d.effectsApplied === 1 ? "" : "s") +
+                " added across " + d.clips + " clip" + (d.clips === 1 ? "" : "s") + ". Undoable.";
+            if (d.warnings && d.warnings.length) msg += " WARNINGS: " + d.warnings.join(" | ");
+            return msg;
+        });
+    }
+
     // Silence cut pipeline: export sequence audio → ffmpeg silencedetect →
     // review-first markers (default) or experimental direct cutting.
     function opSilence() {
@@ -1761,7 +1932,25 @@
         if (settings.buttons.sync) addButton("btn-sync", "⚡ Sync", "", opSync);
         if (settings.buttons.blurify) addButton("btn-blurify", "💧 Blurify", "", opBlurify);
         if (settings.buttons.loopify) addButton("btn-loopify", "🔁 Loopify", "", opLoopify);
-        if (settings.buttons.lilshake) addButton("btn-lilshake", "🫨 Lil Shake", "", opLilShake);
+        // Custom one-click buttons (Lil Shake ships as the first one).
+        // Colour-coded by kind: audio (teal), transition (amber), effect (rose).
+        var customBtns = settings.customButtons || [];
+        for (var cbi = 0; cbi < customBtns.length; cbi++) {
+            (function (cb) {
+                var cls = "cb-effect";
+                if ((cb.target || "video") === "audio") {
+                    cls = "cb-audio";
+                } else {
+                    var hasTransition = false;
+                    var cItems = cb.items || [];
+                    for (var ci = 0; ci < cItems.length; ci++) {
+                        if (cItems[ci].kind === "transition") { hasTransition = true; break; }
+                    }
+                    if (hasTransition) cls = "cb-transition";
+                }
+                addButton("btn-custom-" + cb.id, (cb.emoji ? cb.emoji + " " : "") + cb.name, cls, function () { opCustomButton(cb); });
+            }(customBtns[cbi]));
+        }
         if (settings.buttons.zoomify) addButton("btn-zoomify", "🔍 Zoomify", "", opZoomify);
         if (settings.buttons.punchin) addButton("btn-punchin", "🎯 Punch-in", "", opPunchin);
         if (settings.buttons.shift) {
@@ -1791,9 +1980,10 @@
         }
         if (settings.buttons.repetition) { addButton("btn-repetition", "🔁✂ Retakes", "", opRepetition); asrGate("btn-repetition"); }
         if (settings.buttons.scatter) addButton("btn-scatter", "🧩 Scatter", "", opScatter);
-        if (settings.buttons.split) addButton("btn-split", "🔪 Split", "", opSplit);
+        if (settings.buttons.split) addButton("btn-split", "🔪 Splitter", "", opSplit);
+        if (settings.buttons.vocal) addButton("btn-vocal", "🎙 Enhance Vox", "", opVocal);
         if (settings.buttons.publish) {
-            addButton("btn-publish", "📦 Publish", "", opPublish);
+            addButton("btn-publish", "📦 Publisher", "", opPublish);
             asrGate("btn-publish");
             var pubBtn = document.getElementById("btn-publish");
             if (pubBtn && !pubBtn.disabled && !LELlm.configured(settings.ai)) {
@@ -1803,7 +1993,7 @@
             }
         }
         if (settings.buttons.silence) {
-            addButton("btn-silence", "🤫 Silence", "", opSilence);
+            addButton("btn-silence", "🤫 Silencer", "", opSilence);
             // Grey out with a tooltip when ffmpeg is missing (graceful degradation).
             var silBtn = document.getElementById("btn-silence");
             var deps = LETier2.detect(settings.tier2);
@@ -2078,20 +2268,20 @@
             { key: "sync", label: "⚡ Sync" },
             { key: "blurify", label: "💧 Blurify" },
             { key: "loopify", label: "🔁 Loopify" },
-            { key: "lilshake", label: "🫨 Lil Shake" },
             { key: "zoomify", label: "🔍 Zoomify" },
             { key: "punchin", label: "🎯 Punch-in" },
             { key: "shift", label: "⇤◎⇥ Shift" },
             { key: "qc", label: "🧪 QC pass" },
-            { key: "silence", label: "🤫 Silence cut" },
+            { key: "silence", label: "🤫 Silencer" },
             { key: "fillers", label: "✂ Filler words" },
             { key: "search", label: "🔎 Transcript find" },
             { key: "captions", label: "💬 SRT captions" },
-            { key: "publish", label: "📦 Publish Kit" },
+            { key: "publish", label: "📦 Publisher" },
             { key: "smartzoom", label: "🎯🔍 Smart Zoom" },
             { key: "repetition", label: "🔁✂ Retake removal" },
             { key: "scatter", label: "🧩 Scene Scatter" },
-            { key: "split", label: "🔪 Scene Split" },
+            { key: "split", label: "🔪 Splitter" },
+            { key: "vocal", label: "🎙 Enhance Vox" },
             { key: "undo", label: "↩ Undo" }
         ];
         for (var b = 0; b < buttonDefs.length; b++) {
@@ -2103,6 +2293,126 @@
             }(buttonDefs[b]));
         }
         root.appendChild(secButtons);
+
+        // ---- Custom Buttons ----
+        var secCustom = makeSection("Custom Buttons");
+        var custNote = document.createElement("div");
+        custNote.className = "hint";
+        custNote.textContent = "One-click buttons that apply presets / named effects / transitions to your SELECTED clips. Lil Shake is the first one — change its preset or build your own stacks.";
+        secCustom.appendChild(custNote);
+        var cbList = settings.customButtons || (settings.customButtons = []);
+        for (var cbI = 0; cbI < cbList.length; cbI++) {
+            (function (cb, cbIdx) {
+                var wrap = document.createElement("div");
+                wrap.className = "macro-block";
+                // Header: emoji, name, target, delete.
+                var hdr = document.createElement("div");
+                hdr.className = "slot-row";
+                var emoji = document.createElement("input");
+                emoji.type = "text"; emoji.className = "transition-name";
+                emoji.style.maxWidth = "3.2em"; emoji.value = cb.emoji || ""; emoji.placeholder = "🎬";
+                emoji.title = "Emoji shown on the button";
+                emoji.addEventListener("change", function () { cb.emoji = emoji.value; saveAndRerender(); });
+                hdr.appendChild(emoji);
+                var nameI = document.createElement("input");
+                nameI.type = "text"; nameI.className = "transition-name";
+                nameI.value = cb.name || ""; nameI.placeholder = "Button name";
+                nameI.addEventListener("change", function () { cb.name = nameI.value || "Button"; saveAndRerender(); });
+                hdr.appendChild(nameI);
+                var tgt = document.createElement("select");
+                var ov = document.createElement("option"); ov.value = "video"; ov.textContent = "video";
+                var oa = document.createElement("option"); oa.value = "audio"; oa.textContent = "audio";
+                tgt.appendChild(ov); tgt.appendChild(oa);
+                tgt.value = cb.target || "video";
+                tgt.title = "Apply to selected VIDEO clips (effects + transitions) or AUDIO clips (effects)";
+                tgt.addEventListener("change", function () { cb.target = tgt.value; saveAndRerender(); });
+                hdr.appendChild(tgt);
+                var rmB = document.createElement("button");
+                rmB.className = "mini"; rmB.textContent = "✕ button";
+                rmB.title = "Delete this button";
+                rmB.addEventListener("click", function () { cbList.splice(cbIdx, 1); saveAndRerender(); });
+                hdr.appendChild(rmB);
+                wrap.appendChild(hdr);
+                // Items.
+                var items = cb.items || (cb.items = []);
+                for (var ii = 0; ii < items.length; ii++) {
+                    (function (item, itemIdx) {
+                        var irow = document.createElement("div");
+                        irow.className = "slot-row";
+                        if (item.kind === "preset") {
+                            var lbl = document.createElement("span"); lbl.className = "slot-file";
+                            lbl.textContent = "Preset: " + (baseName(item.preset) || "none");
+                            irow.appendChild(lbl);
+                            var pk = document.createElement("button"); pk.className = "mini"; pk.textContent = "…";
+                            pk.title = "Choose a .prfpset preset";
+                            pk.addEventListener("click", function () {
+                                var f = pickFile("Choose a .prfpset preset", ["prfpset"]);
+                                if (!f) return;
+                                try { LEPresets.parseFile(f); item.preset = LESettings.copyToUserAssets(f); saveAndRerender(); }
+                                catch (e) { status("Bad preset: " + e.message, "err"); }
+                            });
+                            irow.appendChild(pk);
+                        } else if (item.kind === "effect") {
+                            irow.appendChild(document.createTextNode("Effect: "));
+                            var ei = document.createElement("input"); ei.type = "text"; ei.className = "transition-name";
+                            ei.value = item.name || ""; ei.placeholder = "effect name (exact)";
+                            ei.title = "Exact effect name. Video: as in the Effects panel. Audio: see Debug > List audio FX.";
+                            ei.addEventListener("change", function () { item.name = ei.value; saveAndRerender(); });
+                            irow.appendChild(ei);
+                        } else if (item.kind === "transition") {
+                            irow.appendChild(document.createTextNode("Transition: "));
+                            var ti = document.createElement("input"); ti.type = "text"; ti.className = "transition-name";
+                            ti.value = item.name || ""; ti.placeholder = "name, e.g. Fold";
+                            ti.addEventListener("change", function () { item.name = ti.value; saveAndRerender(); });
+                            irow.appendChild(ti);
+                            var td = document.createElement("input"); td.type = "number"; td.className = "transition-duration";
+                            td.step = 0.1; td.min = 0.1; td.value = item.durationSec || 0.7;
+                            td.addEventListener("change", function () { var v = parseFloat(td.value); if (!isNaN(v) && v > 0) { item.durationSec = v; saveAndRerender(); } });
+                            irow.appendChild(td); irow.appendChild(document.createTextNode("s "));
+                            irow.appendChild(makeCheckbox("start", item.atStart !== false, function (v) { item.atStart = v; saveAndRerender(); }));
+                            irow.appendChild(makeCheckbox("end", !!item.atEnd, function (v) { item.atEnd = v; saveAndRerender(); }));
+                        }
+                        var rmi = document.createElement("button"); rmi.className = "mini"; rmi.textContent = "✕";
+                        rmi.title = "Remove this item";
+                        rmi.addEventListener("click", function () { items.splice(itemIdx, 1); saveAndRerender(); });
+                        irow.appendChild(rmi);
+                        wrap.appendChild(irow);
+                    }(items[ii], ii));
+                }
+                // Add-item buttons.
+                var addRow = document.createElement("div");
+                addRow.className = "slot-row";
+                var addP = document.createElement("button"); addP.className = "mini"; addP.textContent = "+ Preset";
+                addP.addEventListener("click", function () {
+                    var f = pickFile("Choose a .prfpset preset", ["prfpset"]);
+                    if (!f) return;
+                    try { LEPresets.parseFile(f); items.push({ kind: "preset", preset: LESettings.copyToUserAssets(f) }); saveAndRerender(); }
+                    catch (e) { status("Bad preset: " + e.message, "err"); }
+                });
+                addRow.appendChild(addP);
+                var addE = document.createElement("button"); addE.className = "mini"; addE.textContent = "+ Effect";
+                addE.addEventListener("click", function () { items.push({ kind: "effect", name: "" }); saveAndRerender(); });
+                addRow.appendChild(addE);
+                if ((cb.target || "video") === "video") {
+                    var addT = document.createElement("button"); addT.className = "mini"; addT.textContent = "+ Transition";
+                    addT.addEventListener("click", function () { items.push({ kind: "transition", name: "", durationSec: 0.7, atStart: true, atEnd: false }); saveAndRerender(); });
+                    addRow.appendChild(addT);
+                }
+                wrap.appendChild(addRow);
+                secCustom.appendChild(wrap);
+            }(cbList[cbI], cbI));
+        }
+        var newBtnRow = document.createElement("div");
+        newBtnRow.className = "slot-row";
+        var newBtn = document.createElement("button");
+        newBtn.className = "mini"; newBtn.textContent = "+ New custom button";
+        newBtn.addEventListener("click", function () {
+            cbList.push({ id: "cb_" + Date.now(), emoji: "🎬", name: "New Button", target: "video", items: [] });
+            saveAndRerender();
+        });
+        newBtnRow.appendChild(newBtn);
+        secCustom.appendChild(newBtnRow);
+        root.appendChild(secCustom);
 
         // ---- Blurify ----
         var secBlur = makeSection("Blurify");
@@ -2317,6 +2627,94 @@
             settings.split.minShotFrames = Math.max(1, Math.round(v)); saveAndRerender();
         }, 1));
         root.appendChild(secSplit);
+
+        // ---- Vocal cleanup ----
+        var secVocal = makeSection("Vocal cleanup");
+        var vocalNote = document.createElement("div");
+        vocalNote.className = "hint";
+        vocalNote.textContent = "Stacks these onto the SELECTED audio clips, top-to-bottom (top = first in the chain). Use ▲▼ to reorder. Attach a saved .prfpset preset to bake in specific settings (e.g. Vocal Enhancer Low Tone).";
+        secVocal.appendChild(vocalNote);
+        var vfx = (settings.vocal && settings.vocal.effects) || [];
+        for (var vi = 0; vi < vfx.length; vi++) {
+            (function (fx, idx) {
+                var row = document.createElement("div");
+                row.className = "slot-row";
+                var cb = makeCheckbox((fx.label || fx.name) + (fx.preset ? " ✓preset" : ""), fx.enabled, function (val) {
+                    settings.vocal.effects[idx].enabled = val; saveAndRerender();
+                });
+                cb.title = "Premiere effect: " + fx.name + (fx.preset ? "\nPreset: " + fx.preset : "");
+                row.appendChild(cb);
+                var up = document.createElement("button");
+                up.className = "mini";
+                up.textContent = "▲";
+                up.title = "Move earlier in the chain";
+                up.disabled = (idx === 0);
+                up.addEventListener("click", function () {
+                    var a = settings.vocal.effects;
+                    var t = a[idx]; a[idx] = a[idx - 1]; a[idx - 1] = t; saveAndRerender();
+                });
+                row.appendChild(up);
+                var down = document.createElement("button");
+                down.className = "mini";
+                down.textContent = "▼";
+                down.title = "Move later in the chain";
+                down.disabled = (idx === vfx.length - 1);
+                down.addEventListener("click", function () {
+                    var a = settings.vocal.effects;
+                    var t = a[idx]; a[idx] = a[idx + 1]; a[idx + 1] = t; saveAndRerender();
+                });
+                row.appendChild(down);
+                var pick = document.createElement("button");
+                pick.className = "mini";
+                pick.textContent = fx.preset ? "Preset…" : "+ Preset";
+                pick.title = "Attach a saved .prfpset preset so this effect applies your exact settings";
+                pick.addEventListener("click", function () {
+                    var chosen = pickFile("Pick a saved audio effect preset", ["prfpset"]);
+                    if (chosen) {
+                        try {
+                            settings.vocal.effects[idx].preset = LESettings.copyToUserAssets(chosen);
+                            saveAndRerender();
+                        } catch (e) { status("Could not load preset: " + e.message, "err"); }
+                    }
+                });
+                row.appendChild(pick);
+                if (fx.preset) {
+                    var clr = document.createElement("button");
+                    clr.className = "mini";
+                    clr.textContent = "⌫";
+                    clr.title = "Detach preset (use the effect's default settings)";
+                    clr.addEventListener("click", function () {
+                        delete settings.vocal.effects[idx].preset; saveAndRerender();
+                    });
+                    row.appendChild(clr);
+                }
+                var rm = document.createElement("button");
+                rm.className = "mini";
+                rm.textContent = "✕";
+                rm.title = "Remove this effect from the list";
+                rm.addEventListener("click", function () {
+                    settings.vocal.effects.splice(idx, 1); saveAndRerender();
+                });
+                row.appendChild(rm);
+                secVocal.appendChild(row);
+            }(vfx[vi], vi));
+        }
+        var addFxRow = document.createElement("div");
+        addFxRow.className = "slot-row";
+        var addFx = document.createElement("button");
+        addFx.className = "mini";
+        addFx.textContent = "+ Add effect by name";
+        addFx.addEventListener("click", function () {
+            var name = window.prompt("Exact Premiere audio-effect name (see Debug > List audio FX):", "");
+            if (name && name.replace(/^\s+|\s+$/g, "")) {
+                if (!settings.vocal.effects) settings.vocal.effects = [];
+                settings.vocal.effects.push({ name: name.replace(/^\s+|\s+$/g, ""), enabled: true });
+                saveAndRerender();
+            }
+        });
+        addFxRow.appendChild(addFx);
+        secVocal.appendChild(addFxRow);
+        root.appendChild(secVocal);
 
         // ---- Tier 2 (audio pipeline) ----
         function makeText(labelText, value, placeholder, onChange) {
@@ -2610,6 +3008,57 @@
             });
         });
         dbgRow.appendChild(listTrans);
+        // Audio-effect discovery (for the narration-cleanup feature). Dumps
+        // every installed audio effect name so we can target De-esser / Vocal
+        // Enhancer / Parametric EQ exactly.
+        var listAudioFx = document.createElement("button");
+        listAudioFx.className = "mini";
+        listAudioFx.textContent = "List audio FX";
+        listAudioFx.title = "Dumps every installed audio effect name to a JSON file";
+        listAudioFx.addEventListener("click", function () {
+            status("Listing audio effects…", "info");
+            LEBridge.call("LE_listAudioEffects").then(function (res) {
+                if (!res.ok) { status(res.error, "err"); return; }
+                try {
+                    var nodeRequire = (window.cep_node && window.cep_node.require) ||
+                        (typeof require === "function" ? require : null);
+                    var fs = nodeRequire("fs");
+                    var dir = cs.getSystemPath(SystemPath.USER_DATA).replace(/\\/g, "/") + "/com.amin.lightningedit";
+                    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+                    var file = dir + "/audio-effects-" + Date.now() + ".json";
+                    fs.writeFileSync(file, JSON.stringify(res.data, null, 2), "utf8");
+                    status("Found " + res.data.count + " audio effects. Saved: " + file, "ok");
+                } catch (e) {
+                    status("Save failed: " + e.message, "err");
+                }
+            });
+        });
+        dbgRow.appendChild(listAudioFx);
+        // Inspect an audio clip's effects/params (add the effect in Premiere
+        // first, select the clip, then click).
+        var inspectAudio = document.createElement("button");
+        inspectAudio.className = "mini";
+        inspectAudio.textContent = "Inspect audio clip";
+        inspectAudio.title = "Add an audio effect to a clip in Premiere, select it, then click — dumps its params to JSON";
+        inspectAudio.addEventListener("click", function () {
+            status("Inspecting audio…", "info");
+            LEBridge.call("LE_inspectAudioClip").then(function (res) {
+                if (!res.ok) { status(res.error, "err"); return; }
+                try {
+                    var nodeRequire = (window.cep_node && window.cep_node.require) ||
+                        (typeof require === "function" ? require : null);
+                    var fs = nodeRequire("fs");
+                    var dir = cs.getSystemPath(SystemPath.USER_DATA).replace(/\\/g, "/") + "/com.amin.lightningedit";
+                    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+                    var file = dir + "/inspect-audio-" + Date.now() + ".json";
+                    fs.writeFileSync(file, JSON.stringify(res.data, null, 2), "utf8");
+                    status("Saved: " + file, "ok");
+                } catch (e) {
+                    status("Inspect save failed: " + e.message, "err");
+                }
+            });
+        });
+        dbgRow.appendChild(inspectAudio);
         var probe = document.createElement("button");
         probe.className = "mini";
         probe.textContent = "Probe QE";

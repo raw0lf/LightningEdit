@@ -165,6 +165,20 @@ function LE__qeClipAt(trackIndex, startSeconds) {
     return null;
 }
 
+// Audio counterpart of LE__qeClipAt (getAudioTrackAt instead of video). Used
+// by the narration-cleanup apply/undo paths.
+function LE__qeAudioClipAt(trackIndex, startSeconds) {
+    var qeSeq = qe.project.getActiveSequence();
+    if (!qeSeq) return null;
+    var qeTrack = qeSeq.getAudioTrackAt(trackIndex);
+    if (!qeTrack) return null;
+    for (var q = 0; q < qeTrack.numItems; q++) {
+        var item = qeTrack.getItemAt(q);
+        if (Math.abs(LE__qeStartSeconds(item) - startSeconds) < 0.1) return item;
+    }
+    return null;
+}
+
 // ---------------------------------------------------------------------------
 // Video-only clip placement.
 //
@@ -346,6 +360,25 @@ function LE__undoEffectAdded(a, failures) {
     failures.push("Undo: effect '" + a.effectName + "' not found on clip (already removed?).");
 }
 
+// Audio counterpart of LE__undoEffectAdded — remove the newest matching audio
+// effect component from the QE audio clip.
+function LE__undoAudioEffectAdded(a, failures) {
+    var qeClip = LE__qeAudioClipAt(a.trackIndex, a.clipStart);
+    if (!qeClip) {
+        failures.push("Undo: audio clip for effect '" + a.effectName + "' no longer found on A" + (a.trackIndex + 1) + ".");
+        return;
+    }
+    for (var c = qeClip.numComponents - 1; c >= 0; c--) {
+        var comp = null;
+        try { comp = qeClip.getComponentAt(c); } catch (eG) { }
+        if (comp && comp.name && comp.name.indexOf(a.effectName) !== -1) {
+            try { comp.remove(); return; }
+            catch (e) { failures.push("Undo: could not remove audio effect '" + a.effectName + "': " + e.toString()); return; }
+        }
+    }
+    failures.push("Undo: audio effect '" + a.effectName + "' not found on clip (already removed?).");
+}
+
 function LE__undoClipAdded(seq, a, failures) {
     var tracks = (a.mediaType === "audio") ? seq.audioTracks : seq.videoTracks;
     var clip = LE__clipAt(tracks, a.trackIndex, a.start);
@@ -388,13 +421,22 @@ function LE__undoMovesGroup(seq, moves, failures) {
         clip.start = LE__time(safe + i * 10);
         found.push(clip);
     }
+    // Restore each parked clip independently: if one throws, the rest must
+    // still get pulled back from the +3600s park zone — a clip left stranded
+    // out there inflates the sequence end (which, among other things, made
+    // Publish transcribe dozens of empty chunks).
     for (i = 0; i < moves.length; i++) {
         if (!found[i]) continue;
         var mm = moves[i];
-        found[i].start = LE__time(mm.oldStart);
-        found[i].end = LE__time(mm.oldEnd);
-        found[i].inPoint = LE__time(mm.oldIn);
-        found[i].outPoint = LE__time(mm.oldOut);
+        try {
+            found[i].start = LE__time(mm.oldStart);
+            found[i].end = LE__time(mm.oldEnd);
+            found[i].inPoint = LE__time(mm.oldIn);
+            found[i].outPoint = LE__time(mm.oldOut);
+        } catch (eRestore) {
+            failures.push("Undo: could not restore the clip parked for '" +
+                mm.trackIndex + "' at " + mm.oldStart.toFixed(2) + "s — it may be sitting far past the sequence end; move it back manually. (" + eRestore + ")");
+        }
     }
 }
 
@@ -441,6 +483,7 @@ function LE_undo() {
             else if (a.type === "positionSet") LE__undoPositionSet(seq, a, failures);
             else if (a.type === "markerAdded") LE__undoMarkerAdded(seq, a, failures);
             else if (a.type === "clipMuted") LE__undoClipMuted(seq, a, failures);
+            else if (a.type === "audioEffectAdded") LE__undoAudioEffectAdded(a, failures);
             else failures.push("Undo: unknown journal action '" + a.type + "'.");
         }
         return LE__ok({ undone: batch.name, failures: failures });
@@ -559,6 +602,131 @@ function LE__listVideoTransitions(subLower) {
         }
     } catch (e2) { }
     return names;
+}
+
+// ---------------------------------------------------------------------------
+// AUDIO EFFECT discovery (for the narration-cleanup feature: De-esser / Vocal
+// Enhancer / Parametric EQ presets applied to selected audio clips). The QE
+// audio API mirrors the video one — getAudioEffectList() / getAudioEffectByName()
+// are the expected names; fallbacks left in case PPro 26 reports differently.
+// This is DEBUG-ONLY for now: it dumps the real installed names so the apply
+// path can target them exactly (same method that pinned down "Fold Motion").
+// ---------------------------------------------------------------------------
+function LE__listAudioEffects(subLower) {
+    var names = [];
+    var raw = null;
+    try { raw = qe.project.getAudioEffectList(); } catch (e) { }
+    if (raw && raw.length !== undefined) {
+        for (var i = 0; i < raw.length; i++) {
+            var nm = String(raw[i]);
+            if (!subLower || nm.toLowerCase().indexOf(subLower) !== -1) names.push(nm);
+        }
+        return names;
+    }
+    // Fallbacks: some QE builds expose a count + indexed getter instead.
+    try {
+        var n = qe.project.numAudioEffects;
+        for (var j = 0; j < n; j++) {
+            var ef = qe.project.getAudioEffectAt ? qe.project.getAudioEffectAt(j) : null;
+            if (ef && ef.name) {
+                var nm2 = String(ef.name);
+                if (!subLower || nm2.toLowerCase().indexOf(subLower) !== -1) names.push(nm2);
+            }
+        }
+    } catch (e2) { }
+    return names;
+}
+
+function LE__findAudioEffect(name, candidates) {
+    var tries = (candidates && candidates.length) ? candidates : [name];
+    var k;
+    for (k = 0; k < tries.length; k++) {
+        try {
+            var ef = qe.project.getAudioEffectByName(tries[k]);
+            if (ef) return ef;
+        } catch (e) { }
+    }
+    // Fallback: scan the full list for a name containing ours.
+    var matches = LE__listAudioEffects(String(name).toLowerCase());
+    for (k = 0; k < matches.length; k++) {
+        try {
+            var ef2 = qe.project.getAudioEffectByName(matches[k]);
+            if (ef2) return ef2;
+        } catch (e2) { }
+    }
+    return null;
+}
+
+// ---------------------------------------------------------------------------
+// LE_applyAudioEffects — narration cleanup. Adds one or more NATIVE Premiere
+// audio effects (De-esser, Vocal Enhancer, …) to the SELECTED audio clips.
+// Effects are added at their default settings for now; per-effect tuning
+// (e.g. Vocal Enhancer "low") comes via saved .prfpset presets once the
+// Inspect-audio probe confirms each effect's parameter layout.
+// payload: {effects:[{name, candidates?}]}
+// ---------------------------------------------------------------------------
+function LE_applyAudioEffects(json) {
+    var batch = null;
+    try {
+        var args = LE_JSON.parse(json);
+        if (!args || !args.effects || args.effects.length === 0) return LE__err("applyAudioEffects: no effects requested.");
+        var seq = LE__seq();
+        if (!seq) return LE__err("Please open a sequence.");
+        var refs = LE__selectedAudioClips(seq);
+        if (refs.length === 0) return LE__err("Select the narration audio clip(s) to clean up first.");
+        app.enableQE();
+
+        batch = LE__newBatch("Vocal cleanup");
+        var applied = 0;
+        var warnings = [];
+        var missing = {};
+
+        for (var c = 0; c < refs.length; c++) {
+            var clipRef = refs[c];
+            var qeClip = LE__qeAudioClipAt(clipRef.trackIndex, clipRef.clip.start.seconds);
+            if (!qeClip) {
+                warnings.push("Could not locate clip on A" + (clipRef.trackIndex + 1) + " (QE) at " + clipRef.clip.start.seconds.toFixed(2) + "s.");
+                continue;
+            }
+            for (var e = 0; e < args.effects.length; e++) {
+                var spec = args.effects[e];
+                var eff = LE__findAudioEffect(spec.name, spec.candidates);
+                if (!eff) { missing[spec.name] = true; continue; }
+                try {
+                    qeClip.addAudioEffect(eff);
+                    batch.actions.push({
+                        type: "audioEffectAdded",
+                        trackIndex: clipRef.trackIndex,
+                        clipStart: clipRef.clip.start.seconds,
+                        effectName: spec.name
+                    });
+                    applied++;
+                    // If a saved-preset's params came along, replay them onto
+                    // the just-added component (this is how "Low Tone" / tamed
+                    // EQ / gate thresholds get baked in). Uses the standard-DOM
+                    // clip so the same LE__setParams path as video works.
+                    if (spec.params && spec.params.length) {
+                        var domClip = LE__clipNear(seq.audioTracks, clipRef.trackIndex, clipRef.clip.start.seconds, 0.15);
+                        var comp = domClip ? LE__newestComponent(domClip, spec.name) : null;
+                        if (comp) {
+                            var w = LE__setParams(comp, spec.params);
+                            if (w) warnings.push(spec.name + ": " + w + " preset value(s) could not be set.");
+                        } else {
+                            warnings.push(spec.name + ": added, but couldn't reach its parameters to apply the preset.");
+                        }
+                    }
+                } catch (eAdd) {
+                    warnings.push(spec.name + " on A" + (clipRef.trackIndex + 1) + ": " + eAdd.toString());
+                }
+            }
+        }
+        for (var mn in missing) { if (missing.hasOwnProperty(mn)) warnings.push("Effect not found in Premiere: '" + mn + "'."); }
+        LE__commitBatch(batch);
+        return LE__ok({ clips: refs.length, effectsApplied: applied, warnings: warnings });
+    } catch (e) {
+        if (batch) LE__commitBatch(batch);
+        return LE__err("applyAudioEffects: " + e.toString() + (batch && batch.actions.length ? " — partial changes made; press Undo." : ""));
+    }
 }
 
 function LE__findTransition(name) {
@@ -746,7 +914,15 @@ function LE__freeAudioTrackIndex(seq, startSec, endSec) {
     return -1;
 }
 
-function LE__placeSfx(seq, sfxSpec, clip, batch) {
+// placedSfx: shared list across a macro run of {path, start, end} already
+// laid down, so we never stack the SAME sound twice at (nearly) the same
+// spot. This is what stops RIZZ doubling up: on a row of contiguous clips
+// the tail SFX of clip A ends exactly where the head SFX of clip B begins
+// (both sit on the shared cut), and on a very short clip the head and tail
+// SFX overlap — either way the second one used to land on a NEW audio track
+// ("another layer"). Now the duplicate is skipped. Returns true if placed.
+var LE_SFX_DEDUPE_GAP = 0.1; // seconds; same-file SFX closer than this = dup
+function LE__placeSfx(seq, sfxSpec, clip, batch, placedSfx) {
     var item = LE__findOrImportAudio(sfxSpec.path);
     if (!item) throw new Error("Could not import SFX file: " + sfxSpec.path);
     var dur = LE__itemDurationSeconds(item);
@@ -759,7 +935,19 @@ function LE__placeSfx(seq, sfxSpec, clip, batch) {
         startSec = clip.start.seconds + offset;
     }
     if (startSec < 0) startSec = 0;
-    var trackIndex = LE__freeAudioTrackIndex(seq, startSec, startSec + dur);
+    var endSec = startSec + dur;
+    // Skip if this same sound already sits here (overlapping or within the
+    // dedupe gap of an existing placement of the same file).
+    if (placedSfx) {
+        for (var d = 0; d < placedSfx.length; d++) {
+            var pd = placedSfx[d];
+            if (pd.path !== sfxSpec.path) continue;
+            if (startSec < pd.end + LE_SFX_DEDUPE_GAP && endSec > pd.start - LE_SFX_DEDUPE_GAP) {
+                return false; // duplicate at this cut — don't stack a second layer
+            }
+        }
+    }
+    var trackIndex = LE__freeAudioTrackIndex(seq, startSec, endSec);
     if (trackIndex === -1) {
         throw new Error("No audio track has free space for the SFX at " + startSec.toFixed(2) + "s. Add an empty audio track.");
     }
@@ -767,12 +955,15 @@ function LE__placeSfx(seq, sfxSpec, clip, batch) {
     // Premiere may snap the landed clip to a frame boundary, so journal the
     // ACTUAL start (otherwise undo can't find non-frame-aligned outro SFX).
     var placed = LE__clipNear(seq.audioTracks, trackIndex, startSec, 0.2);
+    var actualStart = placed ? placed.start.seconds : startSec;
+    if (placedSfx) placedSfx.push({ path: sfxSpec.path, start: actualStart, end: actualStart + dur });
     batch.actions.push({
         type: "clipAdded",
         mediaType: "audio",
         trackIndex: trackIndex,
-        start: placed ? placed.start.seconds : startSec
+        start: actualStart
     });
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -798,6 +989,10 @@ function LE_applyMacro(json) {
         var sfxPlaced = 0;
         var paramWarnings = 0;
         var durationWarnings = 0;
+        // Shared across the whole selection so contiguous clips don't double
+        // up transitions / SFX on the cuts they share.
+        var seenTransitions = {}; // key: name|roundedBoundary
+        var placedSfx = [];       // {path, start, end}
 
         for (var c = 0; c < selected.length; c++) {
             var clipRef = selected[c];
@@ -810,14 +1005,20 @@ function LE_applyMacro(json) {
             }
             if (args.transitions) {
                 for (i = 0; i < args.transitions.length; i++) {
-                    durationWarnings += LE__applyTransition(clipRef, args.transitions[i], batch);
+                    var tSpec = args.transitions[i];
+                    // A transition on the tail of clip A and the head of the
+                    // adjacent clip B land on the SAME cut — only add it once.
+                    var bnd = (tSpec.position === "start") ? clipRef.clip.start.seconds : clipRef.clip.end.seconds;
+                    var tKey = tSpec.name + "|" + bnd.toFixed(2);
+                    if (seenTransitions[tKey]) continue;
+                    seenTransitions[tKey] = true;
+                    durationWarnings += LE__applyTransition(clipRef, tSpec, batch);
                     transitionsApplied++;
                 }
             }
             if (args.sfx) {
                 for (i = 0; i < args.sfx.length; i++) {
-                    LE__placeSfx(seq, args.sfx[i], clipRef.clip, batch);
-                    sfxPlaced++;
+                    if (LE__placeSfx(seq, args.sfx[i], clipRef.clip, batch, placedSfx)) sfxPlaced++;
                 }
             }
         }
@@ -1171,6 +1372,67 @@ function LE_listTransitions() {
         return LE__ok({ count: names.length, names: names });
     } catch (e) {
         return LE__err("listTransitions: " + e.toString());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LE_listAudioEffects — debug: dump every installed AUDIO effect name so the
+// narration-cleanup apply path can target De-esser / Vocal Enhancer / etc.
+// by their exact registered names.
+// ---------------------------------------------------------------------------
+function LE_listAudioEffects() {
+    try {
+        app.enableQE();
+        var names = LE__listAudioEffects(null);
+        return LE__ok({ count: names.length, names: names });
+    } catch (e) {
+        return LE__err("listAudioEffects: " + e.toString());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LE_inspectAudioClip — debug: dump the components + parameters of the
+// selected AUDIO clip (add an effect to it in Premiere first). Reveals the
+// real parameter names/indices for each audio effect so we can set values or
+// validate a saved .prfpset preset. Mirror of LE_inspectClip for audio.
+// ---------------------------------------------------------------------------
+function LE_inspectAudioClip() {
+    try {
+        var seq = LE__seq();
+        if (!seq) return LE__err("No active sequence.");
+        var refs = LE__selectedAudioClips(seq);
+        if (refs.length === 0) return LE__err("Select an audio clip to inspect (add the effect to it in Premiere first).");
+        var clip = refs[0].clip;
+
+        var dump = {
+            clipName: String(clip.name),
+            trackIndex: refs[0].trackIndex,
+            mediaType: "audio",
+            start: clip.start.seconds,
+            end: clip.end.seconds,
+            components: []
+        };
+        var components = clip.components;
+        if (components) {
+            for (var c = 0; c < components.numItems; c++) {
+                var comp = components[c];
+                var compDump = { displayName: String(comp.displayName), matchName: null, properties: [] };
+                try { compDump.matchName = String(comp.matchName); } catch (e0) { }
+                var list = comp.properties;
+                if (list) {
+                    for (var p = 0; p < list.numItems; p++) {
+                        var prop = list[p];
+                        var pd = { i: p, name: String(prop.displayName), value: null };
+                        try { pd.value = prop.getValue(); } catch (e2) { pd.value = "<unreadable>"; }
+                        compDump.properties.push(pd);
+                    }
+                }
+                dump.components.push(compDump);
+            }
+        }
+        return LE__ok(dump);
+    } catch (e) {
+        return LE__err("inspectAudioClip: " + e.toString());
     }
 }
 
@@ -3229,7 +3491,7 @@ function LE_setPlayhead(json) {
 function LE_ping() {
     try {
         return LE__ok({
-            version: "3.0.0",
+            version: "3.1.0",
             journalLength: LE_journal.length,
             hasSequence: LE__seq() !== null
         });
