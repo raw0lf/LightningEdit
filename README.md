@@ -1,4 +1,4 @@
-# ⚡ Lightning Edit 3.1
+# ⚡ LIGHTNING EDIT 3.1
 Premiere Pro automatic editing tool for Amin Media.
 
 ## What's new in 3.1
