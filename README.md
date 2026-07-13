@@ -1,7 +1,7 @@
 # ⚡ Lightning Edit 3.0
-Premiere Pro automatic editing tool for Amin Media.
+Premiere Pro automatic editing tool for Amin Media. 
 
-## What's new in 3.0
+## What's new in 3.0 (The AI UPDATE + More)
 
 - **Macro system** — one-click clip treatments. Ships with **RIZZ**: Fold transition in/out, 3G Wonder Glow always on, Lil Shake optional, fold SFX aligned to the clip's head and tail. Every slot is toggleable and re-pointable to your own `.prfpset`/audio files in settings (picked files are copied to your user data dir, so the extension folder stays portable).
 - **Settings panel** (gear icon) — show/hide every button, Blurify tuning, macro slot config, settings export/import. Persisted to `%APPDATA%\..\Roaming\Adobe\CEP\extensions\..` user-data JSON (survives updates).
