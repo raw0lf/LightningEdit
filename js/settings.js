@@ -80,8 +80,9 @@ var LESettings = (function () {
         // it to a temp file at export time — zero user setup. Binaries are
         // found in this order: explicit path → bundled assets/bin → PATH.
         tier2: {
-            ffmpegPath: "",          // explicit ffmpeg.exe path override
+            ffmpegPath: "",          // explicit ffmpeg path override
             whisperCmd: "",          // explicit ASR executable override
+            whisperModel: "",        // optional ggml model for an ASR override
             // ASR engine: "parakeet" (sherpa-onnx + NVIDIA Parakeet TDT 0.6B,
             // fast + accurate on normal CPUs) or "whispercpp" (whisper.cpp +
             // ggml-base, ~150MB total — the potato-PC fallback). "auto" picks

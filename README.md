@@ -17,7 +17,7 @@ Premiere Pro automatic editing tool for Amin Media.
 - **Blurify fixed** — background duplicate is now video-only (no doubled audio, and it can't overwrite narration audio), and scale-to-fill is computed from real source dimensions with a configurable overshoot.
 - **QC pass** (hidden by default) — 🧪 scans the timeline for gaps between clips, slivers (clips under a configurable frame count), offline media, and disabled-video-with-live-audio (and vice versa). Report appears in the panel; optionally drops `LE QC` sequence markers at each problem (marker set is one Undo batch).
 - **Silence cut** — 🤫 exports the sequence audio to WAV (via an embedded export preset — zero setup, borrowed from the MIT-licensed [clean-cut](https://github.com/livvaa/clean-cut)), runs ffmpeg `silencedetect`, then per the **🤫 Silence cut settings section** (threshold dB, min length, padding): drops review-first `LE Silence` markers, cuts keeping gaps, cuts **and closes the gaps**, or **Mutes** (razors + disables the audio pieces — nothing deleted, fully panel-undoable). The review bar offers all three apply actions after marking. Ripple cuts are undone with Premiere's Ctrl+Z; the other modes are panel-undoable. **ffmpeg ships in `assets/bin/`** so users install nothing.
-- **Transcription features (local, offline)** — powered by NVIDIA **Parakeet TDT 0.6B** running on the bundled sherpa-onnx runtime (`assets/bin/parakeet/`, ~677 MB, no install, no internet, ~14× realtime on a normal CPU):
+- **Transcription features (local, offline)** — powered by NVIDIA **Parakeet TDT 0.6B** in the Windows installer and **whisper.cpp** with Whisper Base English in the macOS installer. Both runtimes are bundled: no Python install, account, or internet connection is required for transcription.
   - **✂ Fillers** — transcribes the sequence, marks every filler word ("um, uh…" — list configurable) with review-first markers, then Cut / Cut + close gaps from the same panel bar as Silence. Prolonged "uhhhm"s are cut in full (bounded by the neighboring words). Optional: LLM-judged context fillers — "like"/"you know" occurrences are individually classified (quotative "I was like…" survives, filler ", like," gets cut).
   - **🔎 Find** — type a phrase, the playhead jumps to where it's spoken.
   - **💬 SRT** — export the transcript as captions (hidden by default; enable in Buttons). Optional AI extras in Settings > AI: **caption polish** (LLM fixes mis-heard names/terms, timings untouched) and **caption translations** (e.g. "spanish, hindi" → one SRT per language with the English timings, ready to upload as YouTube language tracks).
@@ -40,7 +40,7 @@ The live copy is `%APPDATA%\Adobe\CEP\extensions\com.amin.lightningedit` (per-us
 
 ## Bundled assets
 
-`assets/presets/` — fold.prfpset, wonder-glow.prfpset, lil-shake.prfpset • `assets/sfx/` — fold-in.wav. All referenced by relative path so the folder works on any machine with zero setup.
+`assets/presets/` — fold.prfpset, wonder-glow.prfpset, lil-shake.prfpset • `assets/sfx/` — fold-in.wav. Runtime assets are added per platform when the release installer is built: Windows bundles ffmpeg + Parakeet, while macOS bundles universal ffmpeg + whisper.cpp binaries and the Whisper Base English model. All are referenced by relative path so the installed panel requires no separate dependency setup.
 
 ---
 
@@ -56,26 +56,13 @@ The live copy is `%APPDATA%\Adobe\CEP\extensions\com.amin.lightningedit` (per-us
 
 ---
 
-## 🍎 How to Install on Mac (Manual Install)
+## 🍎 How to Install on Mac
 
-Since we don't have an automated installer for Mac yet, follow these 3 steps:
+1. **[Click here to Download the macOS Installer](https://github.com/raw0lf/LightningEdit/releases/download/v3.1.0/Install_Lightning_Edit_v3.1.0_macOS.pkg)**
+2. Close Premiere Pro, then double-click the downloaded package (about 150 MB) and follow the installer. Enter your Mac password when prompted.
+3. Because this package is not yet Apple-notarized, macOS may block the first launch. After trying to open it, go to **System Settings > Privacy & Security**, scroll to **Security**, click **Open Anyway**, and confirm. [Apple says](https://support.apple.com/guide/mac-help/mh40616/mac) this option remains available for about one hour after the blocked attempt.
+4. Finish the installer, then restart Premiere Pro. Open **Window > Extensions > Lightning Edit**.
 
-### 1. Download
-**[Click here to Download Mac Files](https://github.com/raw0lf/LightningEdit/releases/download/v1.0.0/LightningEditV1.zip)**
+The installer supports both Apple Silicon and Intel Macs. It copies Lightning Edit to `/Library/Application Support/Adobe/CEP/extensions/`, enables Adobe PlayerDebugMode, and bundles FFmpeg plus offline speech-to-text automatically. No Homebrew, Python, Terminal commands, or manual file copying are required.
 
-### 2. Install
-1. Unzip the file. You will see a folder named `com.amin.lightningedit`.
-2. Open **Finder**.
-3. Press **Cmd + Shift + G** on your keyboard (Go to Folder).
-4. Paste this address and hit Enter:
-   `/Library/Application Support/Adobe/CEP/extensions/`
-5. Drag the `com.amin.lightningedit` folder into this window.
-
-### 3. Unlock (Crucial Step)
-1. Open the **Terminal** app (Cmd+Space, type "Terminal").
-2. Copy and paste the code block below exactly and hit **Enter**:
-
-```bash
-defaults write com.adobe.CSXS.10 PlayerDebugMode 1; defaults write com.adobe.CSXS.11 PlayerDebugMode 1; defaults write com.adobe.CSXS.12 PlayerDebugMode 1; defaults write com.adobe.CSXS.13 PlayerDebugMode 1; defaults write com.adobe.CSXS.14 PlayerDebugMode 1; defaults write com.adobe.CSXS.15 PlayerDebugMode 1; defaults write com.adobe.CSXS.16 PlayerDebugMode 1
-```
-3. **Restart Premiere Pro.** The extension will be under **Window > Extensions**.
+*(Building the installer yourself: on a Mac with Xcode Command Line Tools and CMake, run `./installer/macos/build-macos-installer.sh`. Missing Mac runtime dependencies are downloaded, verified, and built automatically. The package and SHA-256 checksum are written to `dist/`.)*

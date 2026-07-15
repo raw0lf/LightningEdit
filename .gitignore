@@ -5,3 +5,6 @@ assets/bin/
 dist/
 installer/*.log
 img/logo.ico
+
+# macOS build metadata
+.DS_Store

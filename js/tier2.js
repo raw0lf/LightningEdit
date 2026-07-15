@@ -10,6 +10,7 @@ var LETier2 = (function () {
     var cp = nodeRequire ? nodeRequire("child_process") : null;
     var fs = nodeRequire ? nodeRequire("fs") : null;
     var os = nodeRequire ? nodeRequire("os") : null;
+    var isWindows = os && os.platform ? os.platform() === "win32" : false;
 
     var dataDir = cs.getSystemPath(SystemPath.USER_DATA).replace(/\\/g, "/") + "/com.amin.lightningedit";
     var extRoot = cs.getSystemPath(SystemPath.EXTENSION).replace(/\\/g, "/");
@@ -45,8 +46,13 @@ var LETier2 = (function () {
         // PATH.
         var ffCandidates = [];
         if (tier2Settings.ffmpegPath) ffCandidates.push(tier2Settings.ffmpegPath);
-        var bundledFf = extRoot + "/assets/bin/ffmpeg.exe";
+        var bundledFf = extRoot + "/assets/bin/" + (isWindows ? "ffmpeg.exe" : "ffmpeg");
         if (fs && fs.existsSync(bundledFf)) ffCandidates.push(bundledFf);
+        if (!isWindows) {
+            // GUI apps do not reliably inherit the shell PATH on macOS.
+            // Check the two standard Homebrew locations before plain PATH.
+            ffCandidates.push("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg");
+        }
         ffCandidates.push("ffmpeg");
         for (var i = 0; i < ffCandidates.length; i++) {
             var r = probeCommand(ffCandidates[i], ["-version"]);
@@ -56,18 +62,19 @@ var LETier2 = (function () {
         // ASR engines, both bundled under assets/bin/ (no Python, single exes):
         //   parakeet/   sherpa-onnx-offline.exe + NVIDIA Parakeet TDT 0.6B int8
         //               ONNX model dir (fast + accurate on normal CPUs)
-        //   whispercpp/ whisper-cli.exe + ggml-base.bin (potato-PC fallback)
+        //   whispercpp/ whisper-cli[.exe] + ggml-base.bin (compact fallback)
         // An explicit whisperCmd override is treated as a whisper.cpp-style CLI.
         var engine = tier2Settings.asrEngine || "auto";
-        var parakeetExe = extRoot + "/assets/bin/parakeet/sherpa-onnx-offline.exe";
+        var parakeetExe = extRoot + "/assets/bin/parakeet/sherpa-onnx-offline" + (isWindows ? ".exe" : "");
         var parakeetModel = extRoot + "/assets/bin/parakeet/model";
-        var whisperExe = extRoot + "/assets/bin/whispercpp/whisper-cli.exe";
+        var whisperExe = extRoot + "/assets/bin/whispercpp/whisper-cli" + (isWindows ? ".exe" : "");
         var whisperModel = extRoot + "/assets/bin/whispercpp/ggml-base.bin";
         var haveParakeet = fs && fs.existsSync(parakeetExe) && fs.existsSync(parakeetModel);
         var haveWhisperCpp = fs && fs.existsSync(whisperExe) && fs.existsSync(whisperModel);
         if (tier2Settings.whisperCmd) {
             var wOverride = probeCommand(tier2Settings.whisperCmd, ["--help"]);
-            if (wOverride.ok) out.whisper = { engine: "whispercpp", cmd: tier2Settings.whisperCmd, model: null };
+            var overrideModel = tier2Settings.whisperModel || (haveWhisperCpp ? whisperModel : null);
+            if (wOverride.ok) out.whisper = { engine: "whispercpp", cmd: tier2Settings.whisperCmd, model: overrideModel };
         } else if ((engine === "parakeet" || engine === "auto") && haveParakeet) {
             out.whisper = { engine: "parakeet", cmd: parakeetExe, model: parakeetModel };
         } else if ((engine === "whispercpp" || engine === "auto") && haveWhisperCpp) {
@@ -99,7 +106,7 @@ var LETier2 = (function () {
             if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
             var wavPath = dataDir + "/sequence-audio-" + Date.now() + ".wav";
             var payload = {
-                outPath: wavPath.replace(/\//g, "\\"),
+                outPath: isWindows ? wavPath.replace(/\//g, "\\") : wavPath,
                 presetPath: presetPath
             };
             if (rangeOpts) {
@@ -221,7 +228,7 @@ var LETier2 = (function () {
 
     // Run the Parakeet binary on ONE wav (must be short enough — see
     // transcribe() for the chunking that guarantees that).
-    function transcribeOne(deps, wavPath) {
+    function transcribeParakeetOne(deps, wavPath) {
         return new Promise(function (resolve, reject) {
             var exeDir = deps.whisper.cmd.replace(/\/[^\/]*$/, "");
             var model = deps.whisper.model;
@@ -268,6 +275,92 @@ var LETier2 = (function () {
         });
     }
 
+    // whisper.cpp's full JSON contains token offsets in milliseconds. Fold
+    // its BPE pieces into the same word shape used by Parakeet so every
+    // feature above the ASR layer remains engine-independent.
+    function parseWhisperJson(result) {
+        var words = [];
+        var cur = null;
+        var segments = result && result.transcription ? result.transcription : [];
+        var textParts = [];
+
+        function flush() {
+            if (!cur || !cur.w) return;
+            cur.clean = cur.w.replace(/[.,!?;:]+$/, "").toLowerCase();
+            words.push(cur);
+            cur = null;
+        }
+
+        for (var s = 0; s < segments.length; s++) {
+            if (segments[s].text) textParts.push(String(segments[s].text).replace(/^\s+|\s+$/g, ""));
+            var tokens = segments[s].tokens || [];
+            for (var i = 0; i < tokens.length; i++) {
+                var piece = String(tokens[i].text || "");
+                // [_BEG_], [_EOT_], timestamps, and other control tokens.
+                if (!piece || /^\s*\[[^\]]+\]\s*$/.test(piece)) continue;
+                var offsets = tokens[i].offsets || {};
+                var start = Number(offsets.from) / 1000;
+                var end = Number(offsets.to) / 1000;
+                if (!isFinite(start) || !isFinite(end)) continue;
+
+                if (/^\s/.test(piece) || !cur) {
+                    flush();
+                    cur = { w: piece.replace(/^\s+/, ""), start: start, end: end };
+                } else {
+                    cur.w += piece;
+                    cur.end = Math.max(cur.end, end);
+                }
+            }
+            flush();
+        }
+        return { text: textParts.join(" "), words: words };
+    }
+
+    function transcribeWhisperOne(deps, wavPath) {
+        return new Promise(function (resolve, reject) {
+            if (!deps.whisper.model) {
+                reject(new Error("whisper.cpp model missing — reinstall Lightning Edit or set a model path."));
+                return;
+            }
+            if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+            var exeDir = deps.whisper.cmd.replace(/\/[^\/]*$/, "");
+            var outBase = dataDir + "/whisper-result-" + Date.now() + "-" + Math.floor(Math.random() * 1000000);
+            var outJson = outBase + ".json";
+            var args = [
+                "-m", deps.whisper.model,
+                "-f", wavPath,
+                "-l", "en",
+                "-t", "4",
+                "-ojf",
+                "-of", outBase,
+                "-np"
+            ];
+            var proc = cp.spawn(deps.whisper.cmd, args, { windowsHide: true, cwd: exeDir });
+            var errOut = "";
+            proc.stderr.on("data", function (d) { errOut += d.toString(); });
+            proc.on("error", function (e) { reject(new Error("Transcriber failed to start: " + e.message)); });
+            proc.on("close", function (code) {
+                if (code !== 0 || !fs.existsSync(outJson)) {
+                    reject(new Error("whisper.cpp produced no result (exit " + code + "): " + errOut.slice(-300)));
+                    return;
+                }
+                try {
+                    var parsed = JSON.parse(fs.readFileSync(outJson, "utf8"));
+                    resolve(parseWhisperJson(parsed));
+                } catch (e) {
+                    reject(new Error("Could not parse whisper.cpp output: " + e.message));
+                } finally {
+                    try { fs.unlinkSync(outJson); } catch (eU) { }
+                }
+            });
+        });
+    }
+
+    function transcribeOne(deps, wavPath) {
+        if (deps.whisper.engine === "whispercpp") return transcribeWhisperOne(deps, wavPath);
+        return transcribeParakeetOne(deps, wavPath);
+    }
+
     // Slice [startSec, +lenSec) out of a WAV as 16k mono (ffmpeg) — smaller,
     // faster, and exactly what the model wants anyway.
     function sliceWav(ffmpegCmd, srcWav, startSec, lenSec, outWav) {
@@ -286,7 +379,7 @@ var LETier2 = (function () {
     }
 
     // Duration of a PCM WAV from its header (no ffprobe needed — we only
-    // bundle ffmpeg.exe).
+    // bundle ffmpeg).
     function wavDurationSec(wavPath) {
         var fd = fs.openSync(wavPath, "r");
         try {
@@ -320,9 +413,6 @@ var LETier2 = (function () {
     function transcribe(deps, wavPath, onProgress) {
         if (!cp || !fs) return Promise.reject(new Error("Node.js unavailable."));
         if (!deps.whisper) return Promise.reject(new Error("No speech-to-text engine bundled/found."));
-        if (deps.whisper.engine !== "parakeet") {
-            return Promise.reject(new Error("Only the Parakeet engine is wired up so far."));
-        }
         var STEP = 58, LEN = 60, EDGE = 1; // seconds
         var duration;
         try { duration = wavDurationSec(wavPath); } catch (e) { duration = 0; }

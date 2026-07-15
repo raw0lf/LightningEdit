@@ -18,25 +18,25 @@
 
         /* ---------- main view ---------- */
         #view-main {
-            display: flex;
-            flex-direction: row;
-            align-items: center;
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr) auto;
+            align-items: start;
             padding: 8px;
             gap: 6px;
         }
 
         .logo {
-            width: 20px;
+            width: 18px;
             height: auto;
+            margin-top: 6px;
             flex-shrink: 0;
         }
 
         #buttonRow {
-            display: flex;
-            flex-direction: row;
-            flex-wrap: wrap;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
             gap: 6px;
-            flex: 1;
+            min-width: 0;
         }
 
         button {
@@ -49,10 +49,14 @@
             border-radius: 4px;
             transition: background-color 0.2s;
             white-space: nowrap;
+            box-sizing: border-box;
         }
 
         #buttonRow button {
-            flex: 1;
+            width: 100%;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         button:hover { background-color: #005a9e; }
@@ -75,6 +79,16 @@
         button.cb-audio:hover { background-color: #099268; }
         button.cb-audio:active { background-color: #077f5b; }
 
+        button:disabled,
+        button:disabled:hover,
+        button:disabled:active {
+            background-color: #343c44;
+            color: #d0d5da;
+            border: 1px solid #505963;
+            cursor: not-allowed;
+            opacity: 1;
+        }
+
         button.undo,
         #gearButton {
             background-color: #333333;
@@ -84,11 +98,25 @@
         button.undo:hover,
         #gearButton:hover { background-color: #444444; }
 
-        button.undo { max-width: 70px; }
-
         #gearButton {
             flex-shrink: 0;
             padding: 6px 8px;
+            min-height: 30px;
+        }
+
+        @media (max-width: 360px) {
+            #view-main {
+                grid-template-columns: minmax(0, 1fr) auto;
+                padding: 6px;
+                gap: 4px;
+            }
+
+            .logo { display: none; }
+
+            #buttonRow {
+                grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+                gap: 4px;
+            }
         }
 
         /* ---------- settings view ---------- */

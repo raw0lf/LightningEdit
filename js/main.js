@@ -4,6 +4,7 @@
 
     var cs = new CSInterface();
     var EXT_ROOT = cs.getSystemPath(SystemPath.EXTENSION).replace(/\\/g, "/");
+    var IS_WINDOWS = /windows/i.test(cs.getOSInformation ? cs.getOSInformation() : navigator.platform);
     var settings = LESettings.load();
     var busy = false;
     var statusTimer = null;
@@ -43,7 +44,7 @@
 
     function resolveAsset(p) {
         var abs = isAbsolute(p) ? p : EXT_ROOT + "/assets/" + p;
-        return abs.replace(/\//g, "\\");
+        return IS_WINDOWS ? abs.replace(/\//g, "\\") : abs;
     }
 
     function baseName(p) {
@@ -1376,7 +1377,7 @@
         hideSilenceBar();
         var deps = LETier2.detect(settings.tier2);
         if (!deps.ffmpeg) {
-            status("Scene Scatter needs ffmpeg (bundled — should always be found; check assets/bin).", "err");
+            status("Scene Scatter needs ffmpeg. Reinstall Lightning Edit or choose ffmpeg in Settings > Tier 2.", "err");
             return;
         }
         busy = true;
@@ -1558,7 +1559,7 @@
         hideSilenceBar();
         var deps = LETier2.detect(settings.tier2);
         if (!deps.ffmpeg) {
-            status("Scene Split needs ffmpeg (bundled — should always be found; check assets/bin).", "err");
+            status("Scene Split needs ffmpeg. Reinstall Lightning Edit or choose ffmpeg in Settings > Tier 2.", "err");
             return;
         }
         busy = true;
@@ -1787,7 +1788,7 @@
         var t2 = settings.tier2;
         var deps = LETier2.detect(t2, true);
         if (!deps.ffmpeg) {
-            status("Silence cut needs ffmpeg. Install it (winget install ffmpeg) or set its path in Settings > Tier 2.", "err");
+            status("Silence cut needs ffmpeg. Reinstall Lightning Edit or choose ffmpeg in Settings > Tier 2.", "err");
             return;
         }
         busy = true;
@@ -1960,12 +1961,20 @@
         }
         if (settings.buttons.qc) addButton("btn-qc", "🧪 QC", "", opQc);
         var asrDeps = LETier2.detect(settings.tier2);
+        function disableButton(button, message) {
+            if (!button) return;
+            button.disabled = true;
+            button.title = message;
+        }
         function asrGate(id) {
             var b = document.getElementById(id);
             if (b && !asrDeps.whisper) {
-                b.disabled = true;
-                b.style.opacity = "0.45";
-                b.title = "Speech-to-text engine missing — assets/bin/parakeet/ files not found.";
+                disableButton(b, "Speech-to-text is missing. Reinstall Lightning Edit or configure an ASR command in Settings > Tier 2.");
+            }
+        }
+        function ffmpegGate(id) {
+            if (!asrDeps.ffmpeg) {
+                disableButton(document.getElementById(id), "ffmpeg is missing. Reinstall Lightning Edit or choose ffmpeg in Settings > Tier 2.");
             }
         }
         if (settings.buttons.fillers) { addButton("btn-fillers", "✂ Fillers", "", opFillers); asrGate("btn-fillers"); }
@@ -1979,29 +1988,22 @@
             if (szBtn) szBtn.title = "Clips selected: zoom on exactly those. Nothing selected: LLM picks moments from the transcript.";
         }
         if (settings.buttons.repetition) { addButton("btn-repetition", "🔁✂ Retakes", "", opRepetition); asrGate("btn-repetition"); }
-        if (settings.buttons.scatter) addButton("btn-scatter", "🧩 Scatter", "", opScatter);
-        if (settings.buttons.split) addButton("btn-split", "🔪 Splitter", "", opSplit);
+        if (settings.buttons.scatter) { addButton("btn-scatter", "🧩 Scatter", "", opScatter); ffmpegGate("btn-scatter"); }
+        if (settings.buttons.split) { addButton("btn-split", "🔪 Splitter", "", opSplit); ffmpegGate("btn-split"); }
         if (settings.buttons.vocal) addButton("btn-vocal", "🎙 Enhance Vox", "", opVocal);
         if (settings.buttons.publish) {
             addButton("btn-publish", "📦 Publisher", "", opPublish);
             asrGate("btn-publish");
             var pubBtn = document.getElementById("btn-publish");
             if (pubBtn && !pubBtn.disabled && !LELlm.configured(settings.ai)) {
-                pubBtn.disabled = true;
-                pubBtn.style.opacity = "0.45";
-                pubBtn.title = "Configure the LLM first: Settings > AI (base URL, API key, model).";
+                disableButton(pubBtn, "Configure the LLM first: Settings > AI (base URL, API key, model).");
             }
         }
         if (settings.buttons.silence) {
             addButton("btn-silence", "🤫 Silencer", "", opSilence);
             // Grey out with a tooltip when ffmpeg is missing (graceful degradation).
             var silBtn = document.getElementById("btn-silence");
-            var deps = LETier2.detect(settings.tier2);
-            if (!deps.ffmpeg) {
-                silBtn.disabled = true;
-                silBtn.style.opacity = "0.45";
-                silBtn.title = "ffmpeg not found — install it (winget install ffmpeg) or set its path in Settings > Tier 2, then reopen the panel.";
-            }
+            ffmpegGate("btn-silence");
         }
         if (settings.buttons.undo) addButton("btn-undo", "↩ Undo", "undo", opUndo);
     }
@@ -2739,15 +2741,16 @@
         depLine.className = "slot-file";
         depLine.style.maxWidth = "none";
         depLine.textContent = "ffmpeg: " + (deps2.ffmpeg ? "✔ " + baseName(deps2.ffmpeg.cmd) : "✕ not found") +
-            "  •  speech-to-text: " + (deps2.whisper ? "✔ " + deps2.whisper.engine : "✕ not bundled yet");
+            "  •  speech-to-text: " + (deps2.whisper ? "✔ " + deps2.whisper.engine : "✕ not found");
         secT2.appendChild(depLine);
         secT2.appendChild(makeText("ffmpeg path", settings.tier2.ffmpegPath, "empty = bundled/PATH", function (v) {
             settings.tier2.ffmpegPath = v; LETier2.resetDetect(); saveAndRerender();
         }));
         secT2.appendChild(makeSelect("Speech-to-text engine", [
             { value: "auto", label: "Auto (best available)" },
-            { value: "parakeet", label: "Parakeet 0.6B (bundled)" }
-        ], settings.tier2.asrEngine === "whispercpp" ? "auto" : settings.tier2.asrEngine, function (v) {
+            { value: "parakeet", label: "Parakeet 0.6B" },
+            { value: "whispercpp", label: "Whisper.cpp (bundled on Mac)" }
+        ], settings.tier2.asrEngine, function (v) {
             settings.tier2.asrEngine = v; LETier2.resetDetect(); saveAndRerender();
         }));
         secT2.appendChild(makeText("ASR command override", settings.tier2.whisperCmd, "advanced — usually empty", function (v) {
@@ -3140,7 +3143,7 @@
     // View switching
     // ------------------------------------------------------------------
     function showView(name) {
-        document.getElementById("view-main").style.display = (name === "main") ? "flex" : "none";
+        document.getElementById("view-main").style.display = (name === "main") ? "grid" : "none";
         document.getElementById("view-settings").style.display = (name === "settings") ? "block" : "none";
         if (name === "settings") renderSettings();
     }

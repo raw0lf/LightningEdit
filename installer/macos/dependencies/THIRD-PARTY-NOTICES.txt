@@ -1,0 +1,21 @@
+Lightning Edit macOS third-party runtime notices
+================================================
+
+FFmpeg 8.1.2
+Source: https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz
+Source SHA-256: 464beb5e7bf0c311e68b45ae2f04e9cc2af88851abb4082231742a74d97b524c
+Built without external libraries, GPL components, nonfree components, or
+network support. The corresponding LGPL v2.1 license is included as
+FFMPEG-LICENSE.txt.
+
+whisper.cpp 1.9.1
+Source: https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.1
+Source archive SHA-256: 147267177eef7b22ec3d2476dd514d1b12e160e176230b740e3d1bd600118447
+The corresponding MIT license is included as
+whispercpp/WHISPERCPP-LICENSE.txt.
+
+Whisper base English model
+Source: https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-base.en.bin
+Model SHA-256: a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002
+The model is converted from OpenAI Whisper weights. OpenAI's MIT license is
+included as whispercpp/OPENAI-WHISPER-LICENSE.txt.

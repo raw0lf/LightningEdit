@@ -1,0 +1,20 @@
+#!/bin/bash
+
+set -eu
+
+TARGET="/Library/Application Support/Adobe/CEP/extensions/com.amin.lightningedit"
+CONSOLE_USER="$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)"
+
+# Adobe requires PlayerDebugMode for an unsigned CEP panel. Write it to the
+# preferences of the person running the graphical installer, not root's.
+if [[ -n "$CONSOLE_USER" && "$CONSOLE_USER" != "root" && "$CONSOLE_USER" != "loginwindow" ]]; then
+    for runtime in 9 10 11 12 13 14 15 16; do
+        /usr/bin/sudo -u "$CONSOLE_USER" /usr/bin/defaults write "com.adobe.CSXS.$runtime" PlayerDebugMode -string "1"
+    done
+fi
+
+# Downloaded unsigned CEP files may retain a quarantine attribute. The user
+# explicitly launched this installer, so clear it only from our own payload.
+/usr/bin/xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
+
+exit 0

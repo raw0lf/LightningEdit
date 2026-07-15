@@ -1,0 +1,12 @@
+#!/bin/bash
+
+set -eu
+
+# Remove the previous system-wide copy first so files deleted by an update do
+# not linger in the CEP extension directory.
+TARGET="/Library/Application Support/Adobe/CEP/extensions/com.amin.lightningedit"
+if [[ -e "$TARGET" || -L "$TARGET" ]]; then
+    rm -rf "$TARGET"
+fi
+
+exit 0
