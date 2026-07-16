@@ -184,6 +184,7 @@
                 runOp("LE_applyMacro", { name: btn.name, effects: effects, transitions: transitions, sfx: [] }, function (d) {
                     var msg = btn.name + " applied to " + d.clips + " clip" + (d.clips === 1 ? "" : "s") +
                         " (" + d.effectsApplied + " fx, " + (d.transitionsApplied || 0) + " transitions)";
+                    if (d.paramWarnings > 0) msg += " — " + d.paramWarnings + " parameter(s) could not be set";
                     if (d.durationWarnings > 0) msg += " — " + d.durationWarnings + " transition(s) kept default duration";
                     return msg + ".";
                 });

@@ -165,6 +165,35 @@ function LE__qeClipAt(trackIndex, startSeconds) {
     return null;
 }
 
+// Resolve the QE item for a known standard-DOM clip. Matching only an
+// approximate start time is unsafe: QE tracks also contain Empty and
+// Transition items, and a transition can share a boundary with the clip.
+// Film Impact's own panel matches the exact clip identity the same way.
+function LE__qeClipForAppClip(trackIndex, appClip) {
+    var qeSeq = qe.project.getActiveSequence();
+    if (!qeSeq || !appClip) return null;
+    var qeTrack = qeSeq.getVideoTrackAt(trackIndex);
+    if (!qeTrack) return null;
+    var appStart = "", appEnd = "", appName = String(appClip.name || "");
+    try { appStart = String(appClip.start.ticks); } catch (eS) { }
+    try { appEnd = String(appClip.end.ticks); } catch (eE) { }
+    var fallback = null;
+    for (var q = 0; q < qeTrack.numItems; q++) {
+        var item = qeTrack.getItemAt(q);
+        if (!item || (item.type && String(item.type) !== "Clip")) continue;
+        var qeStart = "", qeEnd = "";
+        try { qeStart = String(item.start.ticks); } catch (eQS) { }
+        try { qeEnd = String(item.end.ticks); } catch (eQE) { }
+        if (appStart && appEnd && qeStart === appStart && qeEnd === appEnd && String(item.name || "") === appName) {
+            return item;
+        }
+        if (!fallback && Math.abs(LE__qeStartSeconds(item) - appClip.start.seconds) < 0.1 && String(item.name || "") === appName) {
+            fallback = item;
+        }
+    }
+    return fallback;
+}
+
 // Audio counterpart of LE__qeClipAt (getAudioTrackAt instead of video). Used
 // by the narration-cleanup apply/undo paths.
 function LE__qeAudioClipAt(trackIndex, startSeconds) {
@@ -519,6 +548,28 @@ function LE__newestComponent(clip, displayName) {
     return match;
 }
 
+function LE__newestComponentForSpec(clip, spec) {
+    var components = clip && clip.components;
+    if (!components) return null;
+    var wantedMatch = String(spec.matchName || "").toLowerCase();
+    var wantedDisplay = String(spec.displayName || "").toLowerCase();
+    var candidates = spec.candidates || [];
+    var match = null;
+    for (var i = 0; i < components.numItems; i++) {
+        var comp = components[i];
+        var dn = String(comp.displayName || "").toLowerCase();
+        var mn = "";
+        try { mn = String(comp.matchName || "").toLowerCase(); } catch (eM) { }
+        var found = !!(wantedMatch && mn === wantedMatch) || !!(wantedDisplay && dn.indexOf(wantedDisplay) !== -1);
+        for (var c = 0; !found && c < candidates.length; c++) {
+            var candidate = String(candidates[c] || "").toLowerCase();
+            if (candidate && (dn === candidate || dn.indexOf(candidate) !== -1)) found = true;
+        }
+        if (found) match = comp;
+    }
+    return match;
+}
+
 function LE__setParams(comp, params) {
     var warnings = 0;
     var list = comp.properties;
@@ -549,7 +600,7 @@ function LE__setParams(comp, params) {
 }
 
 function LE__applyEffectSpec(clipRef, spec, batch) {
-    var qeClip = LE__qeClipAt(clipRef.trackIndex, clipRef.clip.start.seconds);
+    var qeClip = LE__qeClipForAppClip(clipRef.trackIndex, clipRef.clip);
     if (!qeClip) {
         throw new Error("Could not locate clip on V" + (clipRef.trackIndex + 1) + " (QE) to apply '" + spec.displayName + "'.");
     }
@@ -557,7 +608,10 @@ function LE__applyEffectSpec(clipRef, spec, batch) {
     if (!eff) {
         throw new Error("Effect '" + spec.displayName + "' not found in Premiere. Is the plugin installed?");
     }
-    qeClip.addVideoEffect(eff);
+    var applied = qeClip.addVideoEffect(eff);
+    if (!applied) {
+        throw new Error("Premiere found '" + spec.displayName + "' but refused to attach it to the selected clip.");
+    }
     batch.actions.push({
         type: "effectAdded",
         trackIndex: clipRef.trackIndex,
@@ -566,7 +620,11 @@ function LE__applyEffectSpec(clipRef, spec, batch) {
     });
     var warnings = 0;
     if (spec.params && spec.params.length) {
-        var comp = LE__newestComponent(clipRef.clip, spec.displayName);
+        // Re-resolve after QE mutates the clip; the original standard-DOM
+        // component collection can remain stale after addVideoEffect().
+        var seq = LE__seq();
+        var freshClip = seq ? (LE__clipAt(seq.videoTracks, clipRef.trackIndex, clipRef.clip.start.seconds) || clipRef.clip) : clipRef.clip;
+        var comp = LE__newestComponentForSpec(freshClip, spec);
         if (comp) warnings = LE__setParams(comp, spec.params);
         else warnings = spec.params.length;
     }
