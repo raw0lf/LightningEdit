@@ -153,6 +153,15 @@ function LE__qeStartSeconds(item) {
     return 0;
 }
 
+// QE lookup functions sometimes return a truthy placeholder for an inexact
+// name. Those placeholders expose no usable .name and every add* call returns
+// false. Treat only a descriptor with a real name as resolved.
+function LE__qeNamedObject(obj) {
+    var resolvedName = "";
+    try { if (obj && obj.name) resolvedName = String(obj.name); } catch (e) { }
+    return resolvedName.length > 0 ? obj : null;
+}
+
 function LE__qeClipAt(trackIndex, startSeconds) {
     var qeSeq = qe.project.getActiveSequence();
     if (!qeSeq) return null;
@@ -206,6 +215,34 @@ function LE__qeAudioClipAt(trackIndex, startSeconds) {
         if (Math.abs(LE__qeStartSeconds(item) - startSeconds) < 0.1) return item;
     }
     return null;
+}
+
+// Exact audio counterpart of LE__qeClipForAppClip. Audio tracks can contain
+// Empty/Transition QE items too, so start-time-only matching can target the
+// wrong object at a cut.
+function LE__qeAudioClipForAppClip(trackIndex, appClip) {
+    var qeSeq = qe.project.getActiveSequence();
+    if (!qeSeq || !appClip) return null;
+    var qeTrack = qeSeq.getAudioTrackAt(trackIndex);
+    if (!qeTrack) return null;
+    var appStart = "", appEnd = "", appName = String(appClip.name || "");
+    try { appStart = String(appClip.start.ticks); } catch (eS) { }
+    try { appEnd = String(appClip.end.ticks); } catch (eE) { }
+    var fallback = null;
+    for (var q = 0; q < qeTrack.numItems; q++) {
+        var item = qeTrack.getItemAt(q);
+        if (!item || (item.type && String(item.type) !== "Clip")) continue;
+        var qeStart = "", qeEnd = "";
+        try { qeStart = String(item.start.ticks); } catch (eQS) { }
+        try { qeEnd = String(item.end.ticks); } catch (eQE) { }
+        if (appStart && appEnd && qeStart === appStart && qeEnd === appEnd && String(item.name || "") === appName) {
+            return item;
+        }
+        if (!fallback && Math.abs(LE__qeStartSeconds(item) - appClip.start.seconds) < 0.1 && String(item.name || "") === appName) {
+            fallback = item;
+        }
+    }
+    return fallback;
 }
 
 // ---------------------------------------------------------------------------
@@ -535,9 +572,8 @@ function LE__findEffect(spec) {
         // returned effect exposes a non-empty name; addVideoEffect otherwise
         // silently returns false. Keep searching until a real match is found
         // (for Lil Shake this reaches "FI: Camera Shake FX").
-        var resolvedName = "";
-        try { if (eff && eff.name) resolvedName = String(eff.name); } catch (eN) { }
-        if (resolvedName.length > 0) return eff;
+        eff = LE__qeNamedObject(eff);
+        if (eff) return eff;
     }
     return null;
 }
@@ -707,7 +743,7 @@ function LE__findAudioEffect(name, candidates) {
     var k;
     for (k = 0; k < tries.length; k++) {
         try {
-            var ef = qe.project.getAudioEffectByName(tries[k]);
+            var ef = LE__qeNamedObject(qe.project.getAudioEffectByName(tries[k]));
             if (ef) return ef;
         } catch (e) { }
     }
@@ -715,7 +751,7 @@ function LE__findAudioEffect(name, candidates) {
     var matches = LE__listAudioEffects(String(name).toLowerCase());
     for (k = 0; k < matches.length; k++) {
         try {
-            var ef2 = qe.project.getAudioEffectByName(matches[k]);
+            var ef2 = LE__qeNamedObject(qe.project.getAudioEffectByName(matches[k]));
             if (ef2) return ef2;
         } catch (e2) { }
     }
@@ -748,7 +784,7 @@ function LE_applyAudioEffects(json) {
 
         for (var c = 0; c < refs.length; c++) {
             var clipRef = refs[c];
-            var qeClip = LE__qeAudioClipAt(clipRef.trackIndex, clipRef.clip.start.seconds);
+            var qeClip = LE__qeAudioClipForAppClip(clipRef.trackIndex, clipRef.clip);
             if (!qeClip) {
                 warnings.push("Could not locate clip on A" + (clipRef.trackIndex + 1) + " (QE) at " + clipRef.clip.start.seconds.toFixed(2) + "s.");
                 continue;
@@ -758,7 +794,11 @@ function LE_applyAudioEffects(json) {
                 var eff = LE__findAudioEffect(spec.name, spec.candidates);
                 if (!eff) { missing[spec.name] = true; continue; }
                 try {
-                    qeClip.addAudioEffect(eff);
+                    var attached = qeClip.addAudioEffect(eff);
+                    if (!attached) {
+                        warnings.push("Premiere found '" + spec.name + "' but refused to attach it on A" + (clipRef.trackIndex + 1) + ".");
+                        continue;
+                    }
                     batch.actions.push({
                         type: "audioEffectAdded",
                         trackIndex: clipRef.trackIndex,
@@ -787,6 +827,9 @@ function LE_applyAudioEffects(json) {
         }
         for (var mn in missing) { if (missing.hasOwnProperty(mn)) warnings.push("Effect not found in Premiere: '" + mn + "'."); }
         LE__commitBatch(batch);
+        if (applied === 0) {
+            return LE__err("No audio effects were attached." + (warnings.length ? " " + warnings.join(" | ") : ""));
+        }
         return LE__ok({ clips: refs.length, effectsApplied: applied, warnings: warnings });
     } catch (e) {
         if (batch) LE__commitBatch(batch);
@@ -799,7 +842,7 @@ function LE__findTransition(name) {
     var n;
     for (n = 0; n < candidates.length; n++) {
         try {
-            var tr = qe.project.getVideoTransitionByName(candidates[n]);
+            var tr = LE__qeNamedObject(qe.project.getVideoTransitionByName(candidates[n]));
             if (tr) return tr;
         } catch (e) { }
     }
@@ -807,7 +850,7 @@ function LE__findTransition(name) {
     var matches = LE__listVideoTransitions(String(name).toLowerCase());
     for (n = 0; n < matches.length; n++) {
         try {
-            var tr2 = qe.project.getVideoTransitionByName(matches[n]);
+            var tr2 = LE__qeNamedObject(qe.project.getVideoTransitionByName(matches[n]));
             if (tr2) return tr2;
         } catch (e2) { }
     }
@@ -873,7 +916,7 @@ function LE__applyTransition(clipRef, spec, batch) {
         throw new Error("Transition '" + spec.name + "' not found." +
             (similar.length ? " Similar installed: " + similar.join(", ") : " Is the plugin installed?"));
     }
-    var qeClip = LE__qeClipAt(clipRef.trackIndex, clipRef.clip.start.seconds);
+    var qeClip = LE__qeClipForAppClip(clipRef.trackIndex, clipRef.clip);
     if (!qeClip) {
         throw new Error("Could not locate clip on V" + (clipRef.trackIndex + 1) + " (QE) for transition '" + spec.name + "'.");
     }
@@ -886,12 +929,14 @@ function LE__applyTransition(clipRef, spec, batch) {
     var added = false;
     if (spec.durationSec && spec.durationSec > 0) {
         try {
-            qeClip.addTransition(trans, atStart, LE__secsToTimecode(spec.durationSec));
-            added = true;
+            added = !!qeClip.addTransition(trans, atStart, LE__secsToTimecode(spec.durationSec));
         } catch (e) { }
     }
     if (!added) {
-        qeClip.addTransition(trans, atStart);
+        try { added = !!qeClip.addTransition(trans, atStart); } catch (eAdd) { }
+        if (!added) {
+            throw new Error("Premiere found transition '" + spec.name + "' but refused to attach it to the selected clip.");
+        }
         if (spec.durationSec && spec.durationSec > 0) warn = 1;
     }
     batch.actions.push({
@@ -1202,23 +1247,28 @@ function LE_blurify(json) {
             lastScale = scalePercent;
 
             // 3. Add Gaussian Blur via QE on the background clip.
-            var qeClip = LE__qeClipAt(trackIndex - 1, clip.start.seconds);
+            var qeClip = LE__qeClipForAppClip(trackIndex - 1, backgroundClip);
             if (qeClip) {
-                var blurEffect = qe.project.getVideoEffectByName("Gaussian Blur") ||
-                    qe.project.getVideoEffectByName("Gaussian Blur (Legacy)");
-                if (blurEffect) qeClip.addVideoEffect(blurEffect);
-                else throw new Error("Gaussian Blur effect not found in Premiere.");
+                var blurEffect = LE__qeNamedObject(qe.project.getVideoEffectByName("Gaussian Blur"));
+                if (!blurEffect) blurEffect = LE__qeNamedObject(qe.project.getVideoEffectByName("Gaussian Blur (Legacy)"));
+                if (!blurEffect) throw new Error("Gaussian Blur effect not found in Premiere.");
+                if (!qeClip.addVideoEffect(blurEffect)) {
+                    throw new Error("Premiere found Gaussian Blur but refused to attach it to the background clip.");
+                }
             } else {
                 throw new Error("Could not locate background clip (QE) at " + clip.start.seconds.toFixed(2) + "s.");
             }
 
             // 4. Set values via the standard DOM.
+            backgroundClip = LE__clipAt(seq.videoTracks, trackIndex - 1, backgroundClip.start.seconds) || backgroundClip;
             var components = backgroundClip.components;
+            var blurComponentFound = false;
             if (components) {
                 for (var c = 0; c < components.numItems; c++) {
                     var comp = components[c];
                     var list, p;
                     if (comp.displayName.indexOf("Gaussian Blur") !== -1) {
+                        blurComponentFound = true;
                         list = comp.properties;
                         for (p = 0; p < list.numItems; p++) {
                             if (list[p].displayName === "Blurriness") list[p].setValue(blurriness, true);
@@ -1232,6 +1282,9 @@ function LE_blurify(json) {
                         }
                     }
                 }
+            }
+            if (!blurComponentFound) {
+                throw new Error("Gaussian Blur was not present after Premiere reported that it was attached.");
             }
         }
         LE__commitBatch(batch);
@@ -3268,11 +3321,11 @@ function LE_zoomAtTimes(json) {
                 // Motion>Scale on an adjustment layer does NOTHING to the
                 // layers beneath — the TRANSFORM effect's Scale is what
                 // actually zooms the composite. Add it, then keyframe it.
-                var qeLayer = LE__qeClipAt(targetTrack, layer.start.seconds);
+                var qeLayer = LE__qeClipForAppClip(targetTrack, layer);
                 if (!qeLayer) throw new Error("adjustment layer not found via QE");
-                var transformFx = qe.project.getVideoEffectByName("Transform");
+                var transformFx = LE__qeNamedObject(qe.project.getVideoEffectByName("Transform"));
                 if (!transformFx) throw new Error("the 'Transform' effect is not available");
-                qeLayer.addVideoEffect(transformFx);
+                if (!qeLayer.addVideoEffect(transformFx)) throw new Error("Premiere refused to attach the Transform effect");
                 // Re-resolve the clip AFTER adding the effect (stale component
                 // lists were part of the earlier failures).
                 var layerFresh = LE__clipAt(seq.videoTracks, targetTrack, layer.start.seconds) || layer;
@@ -3388,10 +3441,10 @@ function LE_rebuildZoomLayers(json) {
             if (!comp) {
                 // Layer without our effect yet — add it (turns any hand-made
                 // adjustment layer into a zoom layer).
-                var qeClip = LE__qeClipAt(L.trackIndex, clip.start.seconds);
-                var fx = qe.project.getVideoEffectByName("Transform");
+                var qeClip = LE__qeClipForAppClip(L.trackIndex, clip);
+                var fx = LE__qeNamedObject(qe.project.getVideoEffectByName("Transform"));
                 if (!qeClip || !fx) { skipped.push(L.start.toFixed(1) + "s: could not add Transform"); continue; }
-                qeClip.addVideoEffect(fx);
+                if (!qeClip.addVideoEffect(fx)) { skipped.push(L.start.toFixed(1) + "s: Premiere refused Transform"); continue; }
                 clip = LE__clipNear(seq.videoTracks, L.trackIndex, L.start, 0.2) || clip;
                 comp = LE__newestComponent(clip, "Transform");
                 if (!comp) { skipped.push(L.start.toFixed(1) + "s: Transform not found after adding"); continue; }
@@ -3476,7 +3529,7 @@ function LE_applyScatter(json) {
 
         var cuts = 0, treated = 0, warnings = [];
         var flipFx = null;
-        try { flipFx = qe.project.getVideoEffectByName("Horizontal Flip"); } catch (eF) { }
+        try { flipFx = LE__qeNamedObject(qe.project.getVideoEffectByName("Horizontal Flip")); } catch (eF) { }
 
         for (var j = 0; j < args.jobs.length; j++) {
             var job = args.jobs[j];
@@ -3521,8 +3574,16 @@ function LE_applyScatter(json) {
                     }
                 }
                 if (segSpec.flip && flipFx) {
-                    var qeClip = LE__qeClipAt(job.trackIndex, piece.start.seconds);
-                    if (qeClip) { try { qeClip.addVideoEffect(flipFx); } catch (eE) { } }
+                    var qeClip = LE__qeClipForAppClip(job.trackIndex, piece);
+                    if (!qeClip) {
+                        warnings.push(segSpec.start.toFixed(2) + "s: flip target not found");
+                    } else {
+                        try {
+                            if (!qeClip.addVideoEffect(flipFx)) warnings.push(segSpec.start.toFixed(2) + "s: Premiere refused Horizontal Flip");
+                        } catch (eE) { warnings.push(segSpec.start.toFixed(2) + "s: Horizontal Flip failed: " + eE.toString()); }
+                    }
+                } else if (segSpec.flip && !flipFx) {
+                    warnings.push(segSpec.start.toFixed(2) + "s: Horizontal Flip effect not found");
                 }
                 treated++;
             }

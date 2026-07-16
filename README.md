@@ -58,11 +58,13 @@ The live copy is `%APPDATA%\Adobe\CEP\extensions\com.amin.lightningedit` (per-us
 
 ## 🍎 How to Install on Mac
 
-1. **[Click here to Download the macOS Installer](https://github.com/raw0lf/LightningEdit/releases/download/v3.1.0/Install_Lightning_Edit_v3.1.0_macOS.pkg)**
+1. **[Click here to Download the macOS Installer](https://github.com/raw0lf/LightningEdit/releases/download/v3.1.1/Install_Lightning_Edit_v3.1.1_macOS.pkg)**
 2. Close Premiere Pro, then double-click the downloaded package (about 150 MB) and follow the installer. Enter your Mac password when prompted.
 3. Because this package is not yet Apple-notarized, macOS may block the first launch. After trying to open it, go to **System Settings > Privacy & Security**, scroll to **Security**, click **Open Anyway**, and confirm. [Apple says](https://support.apple.com/guide/mac-help/mh40616/mac) this option remains available for about one hour after the blocked attempt.
 4. Finish the installer, then restart Premiere Pro. Open **Window > Extensions > Lightning Edit**.
 
 The installer supports both Apple Silicon and Intel Macs. It copies Lightning Edit to `/Library/Application Support/Adobe/CEP/extensions/`, enables Adobe PlayerDebugMode, and bundles FFmpeg plus offline speech-to-text automatically. No Homebrew, Python, Terminal commands, or manual file copying are required.
+
+Your AI API key is stored only in Lightning Edit's private per-user settings file (never in the extension source). Settings exports intentionally leave the key blank, so enter it again after importing settings on another computer.
 
 *(Building the installer yourself: on a Mac with Xcode Command Line Tools and CMake, run `./installer/macos/build-macos-installer.sh`. Missing Mac runtime dependencies are downloaded, verified, and built automatically. The package and SHA-256 checksum are written to `dist/`.)*

@@ -3095,14 +3095,14 @@
         ioRow.className = "slot-row";
         var exp = document.createElement("button");
         exp.className = "mini";
-        exp.textContent = "Export…";
+        exp.textContent = "Export (without API key)…";
         exp.addEventListener("click", function () {
             var result = window.cep.fs.showSaveDialogEx("Export Lightning Edit settings", null, ["json"], "lightning-edit-settings.json");
             var path = result && result.data ? result.data : null;
             if (!path) return;
             try {
                 LESettings.exportTo(path, settings);
-                status("Settings exported.", "ok");
+                status("Settings exported without the API key.", "ok");
             } catch (e) {
                 status("Export failed: " + e.message, "err");
             }

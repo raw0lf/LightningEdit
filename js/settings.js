@@ -21,7 +21,6 @@ var LESettings = (function () {
             sync: false,
             blurify: true,
             loopify: false,
-            lilshake: true,
             zoomify: false,   // superseded by Smart Zoom's selection mode for most uses
             punchin: false,
             shift: false,
@@ -221,6 +220,22 @@ var LESettings = (function () {
 
     function clone(obj) { return JSON.parse(JSON.stringify(obj)); }
 
+    function normalize(settings) {
+        // Lil Shake moved into customButtons. Remove the old visibility flag
+        // from migrated settings so it cannot imply that it still controls the
+        // button.
+        if (settings && settings.buttons && settings.buttons.hasOwnProperty("lilshake")) {
+            delete settings.buttons.lilshake;
+        }
+        return settings;
+    }
+
+    function ensurePrivateDataDir() {
+        if (!fs) return;
+        if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true, mode: 448 }); // 0700
+        try { fs.chmodSync(dataDir, 448); } catch (e) { }
+    }
+
     // Fill any keys missing from stored settings with defaults (arrays are
     // taken as-is from the stored side so user macro edits survive).
     function merge(base, over) {
@@ -241,22 +256,23 @@ var LESettings = (function () {
     function load() {
         try {
             if (fs && fs.existsSync(settingsFile)) {
-                return merge(DEFAULTS, JSON.parse(fs.readFileSync(settingsFile, "utf8")));
+                return normalize(merge(DEFAULTS, JSON.parse(fs.readFileSync(settingsFile, "utf8"))));
             }
             var stored = window.localStorage.getItem(LS_KEY);
-            if (stored) return merge(DEFAULTS, JSON.parse(stored));
+            if (stored) return normalize(merge(DEFAULTS, JSON.parse(stored)));
         } catch (e) {
             // Corrupt settings — fall through to defaults rather than dying.
         }
-        return clone(DEFAULTS);
+        return normalize(clone(DEFAULTS));
     }
 
     function save(settings) {
         var json = JSON.stringify(settings, null, 2);
         try {
             if (fs) {
-                if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-                fs.writeFileSync(settingsFile, json, "utf8");
+                ensurePrivateDataDir();
+                fs.writeFileSync(settingsFile, json, { encoding: "utf8", mode: 384 }); // 0600
+                try { fs.chmodSync(settingsFile, 384); } catch (eMode) { }
                 return true;
             }
         } catch (e) { }
@@ -270,13 +286,18 @@ var LESettings = (function () {
 
     function exportTo(path, settings) {
         if (!fs) throw new Error("Node.js unavailable — cannot export.");
-        fs.writeFileSync(path, JSON.stringify(settings, null, 2), "utf8");
+        var exported = normalize(clone(settings));
+        // Settings exports are commonly shared for troubleshooting. Never put
+        // the API key in one; the user can enter it again after importing.
+        if (exported.ai) exported.ai.apiKey = "";
+        fs.writeFileSync(path, JSON.stringify(exported, null, 2), { encoding: "utf8", mode: 384 });
+        try { fs.chmodSync(path, 384); } catch (eMode) { }
     }
 
     function importFrom(path) {
         if (!fs) throw new Error("Node.js unavailable — cannot import.");
         var parsed = JSON.parse(fs.readFileSync(path, "utf8"));
-        return merge(DEFAULTS, parsed);
+        return normalize(merge(DEFAULTS, parsed));
     }
 
     // Where user-picked preset/SFX files get copied so the extension folder
@@ -307,7 +328,7 @@ var LESettings = (function () {
         exportTo: exportTo,
         importFrom: importFrom,
         copyToUserAssets: copyToUserAssets,
-        defaults: function () { return clone(DEFAULTS); },
+        defaults: function () { return normalize(clone(DEFAULTS)); },
         settingsFilePath: function () { return settingsFile; }
     };
 }());
