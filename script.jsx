@@ -530,7 +530,14 @@ function LE__findEffect(spec) {
     var names = (spec.candidates && spec.candidates.length) ? spec.candidates : [spec.displayName];
     for (var n = 0; n < names.length; n++) {
         var eff = qe.project.getVideoEffectByName(names[n]);
-        if (eff) return eff;
+        // QE can return a truthy placeholder for an inexact name. Film
+        // Impact's own dashboard treats the lookup as valid only when the
+        // returned effect exposes a non-empty name; addVideoEffect otherwise
+        // silently returns false. Keep searching until a real match is found
+        // (for Lil Shake this reaches "FI: Camera Shake FX").
+        var resolvedName = "";
+        try { if (eff && eff.name) resolvedName = String(eff.name); } catch (eN) { }
+        if (resolvedName.length > 0) return eff;
     }
     return null;
 }
