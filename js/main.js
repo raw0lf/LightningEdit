@@ -2885,9 +2885,25 @@
         });
         keyRow.appendChild(keyInput);
         secAi.appendChild(keyRow);
-        secAi.appendChild(makeText("Model", settings.ai.model, "deepseek-chat", function (v) {
+        secAi.appendChild(makeText("Model", settings.ai.model, "deepseek-v4-flash", function (v) {
             settings.ai.model = v; saveAndRerender();
         }));
+        var testAi = document.createElement("button");
+        testAi.className = "mini";
+        testAi.textContent = "Test AI connection";
+        testAi.addEventListener("click", function () {
+            if (busy) return;
+            if (!LELlm.configured(settings.ai)) {
+                status("Configure the AI base URL, API key, and model first.", "err");
+                return;
+            }
+            busy = true;
+            status("Testing AI connection…", "info");
+            LELlm.chat(settings.ai, [{ role: "user", content: "Reply with exactly OK." }], { temperature: 0 })
+                .then(function () { busy = false; status("AI connection works.", "ok"); })
+                .catch(function (e) { busy = false; status("AI connection failed: " + e.message, "err"); });
+        });
+        secAi.appendChild(testAi);
         secAi.appendChild(makeCheckbox("Polish captions with the LLM (uses tokens)", settings.ai.captionPolish, function (v) {
             settings.ai.captionPolish = v; saveAndRerender();
         }));

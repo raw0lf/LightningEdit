@@ -1,6 +1,12 @@
 # ⚡ LIGHTNING EDIT 3.1
 Premiere Pro automatic editing tool for Amin Media.
 
+## What's new in 3.1.2
+
+- **Publisher connection fix on Mac.** If Adobe CEP's embedded Node HTTPS stack fails with `EBADF`, Lightning Edit securely retries through macOS curl. The API key is piped over stdin and never placed in process arguments or the temporary request body.
+- **Current DeepSeek model.** DeepSeek configurations using the retiring `deepseek-chat` alias migrate to `deepseek-v4-flash` in non-thinking mode. Other providers and custom model choices are unchanged.
+- **Connection test.** Settings > AI now includes a **Test AI connection** button.
+
 ## What's new in 3.1
 
 - **🎙 Enhance Vox — one-click narration audio cleanup.** Select your narration audio and hit it: it stacks native Premiere audio effects on the selected clips — **De-esser**, a **Parametric EQ** tuned to the Vocal Enhancer curve, and the **Vocal Enhancer** effect on **Low Tone** — all with dialed-in settings baked in (no fiddling with effect dropdowns). Reorder the chain, toggle effects, add a gate, or attach your own saved `.prfpset` presets to override the defaults. Fully undoable.
@@ -58,7 +64,7 @@ The live copy is `%APPDATA%\Adobe\CEP\extensions\com.amin.lightningedit` (per-us
 
 ## 🍎 How to Install on Mac
 
-1. **[Click here to Download the macOS Installer](https://github.com/raw0lf/LightningEdit/releases/download/v3.1.1/Install_Lightning_Edit_v3.1.1_macOS.pkg)**
+1. **[Click here to Download the macOS Installer](https://github.com/raw0lf/LightningEdit/releases/download/v3.1.2/Install_Lightning_Edit_v3.1.2_macOS.pkg)**
 2. Close Premiere Pro, then double-click the downloaded package (about 150 MB) and follow the installer. Enter your Mac password when prompted.
 3. Because this package is not yet Apple-notarized, macOS may block the first launch. After trying to open it, go to **System Settings > Privacy & Security**, scroll to **Security**, click **Open Anyway**, and confirm. [Apple says](https://support.apple.com/guide/mac-help/mh40616/mac) this option remains available for about one hour after the blocked attempt.
 4. Finish the installer, then restart Premiere Pro. Open **Window > Extensions > Lightning Edit**.

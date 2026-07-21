@@ -131,6 +131,7 @@ function testSettingsSecurity() {
 
     const settings = context.LESettings.defaults();
     assert.strictEqual(settings.buttons.lilshake, undefined, "legacy Lil Shake visibility flag must be removed");
+    assert.strictEqual(settings.ai.model, "deepseek-v4-flash", "new DeepSeek installs must use the current model");
     settings.ai.apiKey = "unit-test-value";
     assert.strictEqual(context.LESettings.save(settings), true);
 
@@ -145,8 +146,18 @@ function testSettingsSecurity() {
     assert.strictEqual(fs.statSync(exportPath).mode & 0o777, 0o600, "exports must be owner-readable only");
 
     const legacyPath = path.join(temp, "legacy.json");
-    fs.writeFileSync(legacyPath, JSON.stringify({ buttons: { lilshake: true } }));
-    assert.strictEqual(context.LESettings.importFrom(legacyPath).buttons.lilshake, undefined, "imports must remove the legacy flag");
+    fs.writeFileSync(legacyPath, JSON.stringify({
+        buttons: { lilshake: true },
+        ai: { baseUrl: "https://api.deepseek.com", model: "deepseek-chat" }
+    }));
+    const migrated = context.LESettings.importFrom(legacyPath);
+    assert.strictEqual(migrated.buttons.lilshake, undefined, "imports must remove the legacy flag");
+    assert.strictEqual(migrated.ai.model, "deepseek-v4-flash", "DeepSeek's retired alias must migrate");
+
+    fs.writeFileSync(legacyPath, JSON.stringify({
+        ai: { baseUrl: "http://localhost:11434", model: "deepseek-chat" }
+    }));
+    assert.strictEqual(context.LESettings.importFrom(legacyPath).ai.model, "deepseek-chat", "custom providers must keep their model choice");
     fs.rmSync(temp, { recursive: true, force: true });
 }
 

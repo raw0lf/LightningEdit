@@ -110,7 +110,7 @@ var LESettings = (function () {
         ai: {
             baseUrl: "https://api.deepseek.com",
             apiKey: "",
-            model: "deepseek-chat",
+            model: "deepseek-v4-flash",
             captionPolish: false,     // LLM pass over caption text (fixes names/mishears) — costs tokens
             captionLanguages: "",     // e.g. "spanish, hindi" — one translated SRT per language, same timings
             publishPrompt: "You are helping a YouTuber publish a video. You get the narration transcript pre-segmented into chapters — the segment timestamps are ground truth from the edit; never invent or move them. The chapter list will be pasted into the YouTube description, where timestamp lines become clickable video segments (YouTube requires the first to be 0:00, at least 3 chapters, each 10+ seconds — flag in the description draft if the segments break these rules rather than changing timestamps). Chapter titles should be short, curiosity-driving, and scannable in the seek bar. The transcript is machine-generated; silently fix obvious mis-hearings using context. The description should hook in the first two lines (that's what shows before 'more'), then summarize with searchable keywords worked in naturally. Titles: mix straightforward and curiosity-gap styles. Write everything in the channel's energetic but not cringe voice."
@@ -226,6 +226,14 @@ var LESettings = (function () {
         // button.
         if (settings && settings.buttons && settings.buttons.hasOwnProperty("lilshake")) {
             delete settings.buttons.lilshake;
+        }
+        // DeepSeek is retiring the deepseek-chat alias. Preserve other
+        // providers' model choices, but migrate that alias on DeepSeek's own
+        // endpoint to its current non-thinking replacement.
+        if (settings && settings.ai &&
+                /^https?:\/\/api\.deepseek\.com(?:\/|$)/i.test(String(settings.ai.baseUrl || "")) &&
+                settings.ai.model === "deepseek-chat") {
+            settings.ai.model = "deepseek-v4-flash";
         }
         return settings;
     }
